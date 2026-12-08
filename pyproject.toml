@@ -36,6 +36,8 @@ dependencies = [
     "jsonschema>=4.25.1",
     # CycloneDX dependencies
     "cyclonedx-python-lib[json-validation]>=11.12,<12",
+    # PackageURL.validate_string() first shipped in 0.17.6.
+    "packageurl-python>=0.17.6,<1",
     # spdx3-validator dependencies
     "spdx3-validate==0.0.7",
     "rdflib>=7.6.0",
