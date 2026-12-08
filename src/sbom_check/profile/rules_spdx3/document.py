@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from sbom_check.profile.rules_spdx3._common import (
     _SPDX_3_0_1,
-    _as_str_list,
     _is_absolute_iri,
     _is_license_list_version,
     _is_nonempty_str,
@@ -26,6 +25,12 @@ if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
     from sbom_check.profile.registry import RuleContext
     from sbom_check.profile.spdx3_model import Spdx3Element
+
+
+_CREATED_BY_TYPE_REMEDIATION = (
+    "Point createdBy at an Agent, Organization, Person, or SoftwareAgent "
+    "element. A Tool is not an Agent; list it under createdUsing instead."
+)
 
 
 class DocumentNameRule:
@@ -302,8 +307,9 @@ class CreatorsRule:
 
     rule_id = "spdx3_completeness.creators"
     description = (
-        "The document's CreationInfo.createdBy must list at least one IRI "
-        "that resolves to an Agent/Organization/Person/SoftwareAgent element."
+        "The document's CreationInfo.createdBy must list at least one agent: "
+        "an IRI that resolves to an Agent/Organization/Person/SoftwareAgent "
+        "element, or an inline node of one of those types."
     )
     spdx_versions = _SPDX_3_0_1
 
@@ -315,9 +321,9 @@ class CreatorsRule:
 
         Returns:
             list[ValidationMessage]: A finding for an empty/absent
-            ``createdBy``, and a distinct finding per IRI that is
-            dangling or resolves to a non-agent element; otherwise an
-            empty list.
+            ``createdBy``, and a distinct finding per entry that is a
+            dangling IRI, resolves to or is an inline node of a non-agent
+            type, or is neither an IRI nor a node; otherwise an empty list.
         """
         doc = Spdx3Document.from_dict(document)
         if (spdx_doc := doc.spdx_document()) is None:
@@ -325,7 +331,9 @@ class CreatorsRule:
         if (creation_info := doc.creation_info_for(spdx_doc)) is None:
             return []
         path = creation_info.element_path()
-        if not (creator_ids := _as_str_list(creation_info.get("createdBy"))):
+        raw_creators = creation_info.get("createdBy")
+        entries = raw_creators if isinstance(raw_creators, list) else [raw_creators]
+        if not (entries := [entry for entry in entries if entry is not None]):
             return [
                 _message(
                     rule_id=self.rule_id,
@@ -339,45 +347,92 @@ class CreatorsRule:
                 )
             ]
         messages: list[ValidationMessage] = []
-        for creator_id in creator_ids:
-            if (agent := doc.element_by_id(creator_id)) is None:
-                messages.append(
-                    _message(
-                        rule_id=self.rule_id,
-                        message=(
-                            f"CreationInfo {path} createdBy references "
-                            f"{creator_id!r}, which is not present in the "
-                            "document."
-                        ),
-                        field_path=path,
-                        remediation=(
-                            "Add the referenced agent element to the @graph, "
-                            "or remove the dangling createdBy reference."
-                        ),
-                        section_reference="Document metadata",
-                        found_value=creator_id,
+        for entry in entries:
+            if isinstance(entry, str):
+                messages.extend(self._reference_messages(doc, path, entry))
+            elif isinstance(entry, dict):
+                if not any(t in AGENT_TYPES for t in doc.types_of(entry)):
+                    messages.append(
+                        _message(
+                            rule_id=self.rule_id,
+                            message=(
+                                f"CreationInfo {path} createdBy has an inline "
+                                "node that is not an Agent/Organization/"
+                                "Person/SoftwareAgent."
+                            ),
+                            field_path=path,
+                            remediation=_CREATED_BY_TYPE_REMEDIATION,
+                            section_reference="Document metadata",
+                            found_value=entry,
+                        )
                     )
-                )
-            elif not agent.is_type(*AGENT_TYPES):
+            else:
                 messages.append(
                     _message(
                         rule_id=self.rule_id,
                         message=(
-                            f"CreationInfo {path} createdBy reference "
-                            f"{creator_id!r} does not identify an Agent/"
-                            "Organization/Person/SoftwareAgent element."
+                            f"CreationInfo {path} createdBy has an entry that "
+                            "is neither an IRI nor an inline agent node."
                         ),
                         field_path=path,
                         remediation=(
-                            "Point createdBy at an Agent, Organization, "
-                            "Person, or SoftwareAgent element. A Tool is not "
-                            "an Agent; list it under createdUsing instead."
+                            "List each creator in createdBy as the IRI of an "
+                            "Agent element."
                         ),
                         section_reference="Document metadata",
-                        found_value=creator_id,
+                        found_value=entry,
                     )
                 )
         return messages
+
+    def _reference_messages(
+        self, doc: Spdx3Document, path: str, creator_id: str
+    ) -> list[ValidationMessage]:
+        """Check one createdBy IRI reference.
+
+        Args:
+            doc: The document adapter.
+            path: The CreationInfo element path, for messages.
+            creator_id: The referenced IRI.
+
+        Returns:
+            list[ValidationMessage]: One finding if the reference is
+            dangling or names a non-agent element, otherwise empty.
+        """
+        if (agent := doc.element_by_id(creator_id)) is None:
+            return [
+                _message(
+                    rule_id=self.rule_id,
+                    message=(
+                        f"CreationInfo {path} createdBy references "
+                        f"{creator_id!r}, which is not present in the "
+                        "document."
+                    ),
+                    field_path=path,
+                    remediation=(
+                        "Add the referenced agent element to the @graph, "
+                        "or remove the dangling createdBy reference."
+                    ),
+                    section_reference="Document metadata",
+                    found_value=creator_id,
+                )
+            ]
+        if not agent.is_type(*AGENT_TYPES):
+            return [
+                _message(
+                    rule_id=self.rule_id,
+                    message=(
+                        f"CreationInfo {path} createdBy reference "
+                        f"{creator_id!r} does not identify an Agent/"
+                        "Organization/Person/SoftwareAgent element."
+                    ),
+                    field_path=path,
+                    remediation=_CREATED_BY_TYPE_REMEDIATION,
+                    section_reference="Document metadata",
+                    found_value=creator_id,
+                )
+            ]
+        return []
 
 
 class SpecVersionRule:

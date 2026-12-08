@@ -1771,3 +1771,47 @@ class TestPackageSubclasses:
         assert len(package_messages) == 2
         assert {m.found_value for m in package_messages} == {model["spdxId"]}
         assert DocumentIdentifierRule().evaluate(doc, _context()) == []
+
+
+class TestInlineCreators:
+    """createdBy entries may be IRIs or inline agent nodes."""
+
+    @pytest.mark.parametrize(
+        ("created_by", "expected"),
+        [
+            ([{"type": "Organization", "name": "ACME"}], []),
+            ({"type": "Person", "name": "P"}, []),
+            ([{"@type": f"{SPDX_TERMS}Core/Person"}], []),
+            ([{"type": "SoftwareAgent"}], []),
+            ([AGENT_ID], []),
+            ([{"type": "Tool"}], ["has an inline node that is not an Agent"]),
+            ([{"name": "untyped"}], ["has an inline node that is not an Agent"]),
+            ([AGENT_ID, {"type": "Tool"}], ["has an inline node that is not an Agent"]),
+            ([123], ["has an entry that is neither an IRI nor an inline agent"]),
+            ([], ["states no createdBy creators"]),
+            ([None], ["states no createdBy creators"]),
+        ],
+        ids=[
+            "inline-organization",
+            "inline-person-not-in-a-list",
+            "inline-full-iri-type",
+            "inline-software-agent",
+            "iri",
+            "inline-tool",
+            "inline-untyped",
+            "iri-and-inline-tool",
+            "number",
+            "empty",
+            "null-entry",
+        ],
+    )
+    def test_created_by_entries(self, created_by: Any, expected: list[str]) -> None:
+        """Inline agents count as creators; other inline nodes are wrong-type."""
+        doc = _copy(COMPLETE_DOC)
+        _element(doc, "CreationInfo")["createdBy"] = created_by
+
+        messages = CreatorsRule().evaluate(doc, _context())
+
+        assert len(messages) == len(expected)
+        for message, fragment in zip(messages, expected, strict=True):
+            assert fragment in message.message
