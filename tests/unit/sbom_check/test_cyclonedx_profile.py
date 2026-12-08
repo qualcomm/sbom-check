@@ -165,6 +165,100 @@ def test_dependency_on_service_and_nested_component_resolves() -> None:
     assert SemanticValidator().validate(document, "1.6").is_valid
 
 
+def _tool_component(document: dict[str, Any]) -> str:
+    document["metadata"]["tools"]["components"][0]["bom-ref"] = "gen"
+    return "gen"
+
+
+def _tool_service(document: dict[str, Any]) -> str:
+    document["metadata"]["tools"]["services"] = [{"bom-ref": "gen-api", "name": "a"}]
+    return "gen-api"
+
+
+def _nested_tool_component(document: dict[str, Any]) -> str:
+    document["metadata"]["tools"]["components"][0]["components"] = [
+        {"type": "library", "bom-ref": "gen-lib", "name": "lib"}
+    ]
+    return "gen-lib"
+
+
+def _formulation_component(document: dict[str, Any]) -> str:
+    document["formulation"] = [
+        {"components": [{"type": "application", "bom-ref": "gcc", "name": "gcc"}]}
+    ]
+    return "gcc"
+
+
+def _formulation_service(document: dict[str, Any]) -> str:
+    document["formulation"] = [{"services": [{"bom-ref": "ci", "name": "ci"}]}]
+    return "ci"
+
+
+@pytest.mark.parametrize(
+    "add_target",
+    [
+        _tool_component,
+        _tool_service,
+        _nested_tool_component,
+        _formulation_component,
+        _formulation_service,
+    ],
+)
+def test_dependency_on_tool_or_formulation_entry_resolves(add_target: Any) -> None:
+    document = _complete()
+    target = add_target(document)
+    document["dependencies"].append({"ref": target, "dependsOn": ["app"]})
+    document["dependencies"].append({"ref": "app", "dependsOn": [target]})
+
+    result = _validate(document)
+
+    assert result.core_valid, result.messages
+    assert result.messages == []
+
+
+def _formula_ref(document: dict[str, Any]) -> str:
+    document["formulation"] = [{"bom-ref": "formula-1"}]
+    return "formula-1"
+
+
+def _vulnerability_ref(document: dict[str, Any]) -> str:
+    document["vulnerabilities"] = [{"bom-ref": "vuln-1", "id": "CVE-2026-0001"}]
+    return "vuln-1"
+
+
+def _legacy_tool_name(document: dict[str, Any]) -> str:
+    document["specVersion"] = "1.4"
+    document["metadata"]["tools"] = [{"name": "gen"}]
+    return "gen"
+
+
+@pytest.mark.parametrize(
+    "add_target", [_formula_ref, _vulnerability_ref, _legacy_tool_name]
+)
+def test_dependency_on_non_component_entry_is_dangling(add_target: Any) -> None:
+    document = _complete()
+    target = add_target(document)
+    document["dependencies"].append({"ref": "app", "dependsOn": [target]})
+
+    result = _validate(document)
+
+    assert not result.core_valid
+    assert [(m.rule_id, m.found_value) for m in result.messages] == [
+        ("cyclonedx_semantic.dangling_dependency_ref", target)
+    ]
+
+
+def test_bom_ref_uniqueness_covers_only_the_boms_own_components() -> None:
+    # A formulation or tool entry may describe a component the BOM also lists;
+    # only metadata.component, components and services must be unique.
+    document = _complete()
+    requests = deepcopy(document["components"][0])
+    document["metadata"]["tools"]["components"][0]["bom-ref"] = requests["bom-ref"]
+    document["formulation"] = [{"components": [requests]}]
+
+    assert _validate(document).messages == []
+
+
 def test_semantic_failures_are_hard_errors_even_with_relaxed_profile() -> None:
     document = _complete()
     document["dependencies"][0]["dependsOn"].append("ghost")

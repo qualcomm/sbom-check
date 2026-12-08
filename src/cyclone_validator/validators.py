@@ -37,18 +37,46 @@ _MAX_ENUM_ERROR_LENGTH = 512
 def iter_bom_ref_holders(
     document: dict[str, Any],
 ) -> Iterable[tuple[str, dict[str, Any]]]:
-    """Yield ``(json_path, element)`` for every element that may carry a bom-ref.
+    """Yield ``(json_path, element)`` for the BOM's own components and services.
 
     Covers ``metadata.component``, top-level and nested ``components``, and
-    top-level and nested ``services``. Dependency entries may legally point at
-    any of these, so reference resolution and uniqueness consider all of them.
+    top-level and nested ``services``. ``bom-ref`` uniqueness is checked
+    across these; see :func:`iter_reference_targets` for what a dependency
+    entry may name.
     """
     metadata = document.get("metadata")
     if isinstance(metadata, dict) and isinstance(metadata.get("component"), dict):
         yield from _walk_element("$.metadata.component", metadata["component"])
+    yield from _walk_children("$", document)
+
+
+def iter_reference_targets(
+    document: dict[str, Any],
+) -> Iterable[tuple[str, dict[str, Any]]]:
+    """Yield ``(json_path, element)`` for every component or service a dependency may name.
+
+    This is :func:`iter_bom_ref_holders` plus the components and services of
+    the CycloneDX 1.5+ object form of ``metadata.tools`` and of each
+    ``formulation`` entry, each including nested children. Before CycloneDX
+    1.5, ``metadata.tools`` is an array of tool objects, which have no
+    bom-ref.
+    """
+    yield from iter_bom_ref_holders(document)
+    metadata = document.get("metadata")
+    if isinstance(metadata, dict) and isinstance(tools := metadata.get("tools"), dict):
+        yield from _walk_children("$.metadata.tools", tools)
+    if isinstance(formulation := document.get("formulation"), list):
+        for index, formula in enumerate(formulation):
+            if isinstance(formula, dict):
+                yield from _walk_children(f"$.formulation[{index}]", formula)
+
+
+def _walk_children(
+    path: str, parent: dict[str, Any]
+) -> Iterable[tuple[str, dict[str, Any]]]:
     for key in ("components", "services"):
-        if isinstance(items := document.get(key), list):
-            yield from _walk_list(f"$.{key}", items)
+        if isinstance(items := parent.get(key), list):
+            yield from _walk_list(f"{path}.{key}", items)
 
 
 def _walk_list(path: str, items: list[Any]) -> Iterable[tuple[str, dict[str, Any]]]:
@@ -61,9 +89,7 @@ def _walk_element(
     path: str, element: dict[str, Any]
 ) -> Iterable[tuple[str, dict[str, Any]]]:
     yield path, element
-    for key in ("components", "services"):
-        if isinstance(children := element.get(key), list):
-            yield from _walk_list(f"{path}.{key}", children)
+    yield from _walk_children(path, element)
 
 
 class SemanticValidator:
@@ -112,7 +138,14 @@ class SemanticValidator:
                 )
             )
 
-        messages.extend(self._dangling_references(document, set(first_seen)))
+        # Uniqueness is checked only across the holders above; a dependency
+        # may also name a tool or formulation component or service.
+        known_refs = {
+            ref
+            for _, element in iter_reference_targets(document)
+            if isinstance(ref := element.get("bom-ref"), str)
+        }
+        messages.extend(self._dangling_references(document, known_refs))
         return CycloneDXValidationResult(is_valid=not messages, messages=messages)
 
     @staticmethod

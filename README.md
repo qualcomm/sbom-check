@@ -160,7 +160,7 @@ CycloneDX documents go through three layers. Each layer's findings have their ow
 | Semantic integrity | `cyclonedx_semantic.duplicate_bom_ref`, `cyclonedx_semantic.dangling_dependency_ref` | Always ERROR | `core_valid` |
 | Completeness profile | `cyclonedx_completeness.*` | Set by the profile | `profile_status` |
 
-Semantic integrity covers the problems the schema cannot catch. A `bom-ref` must be unique across `metadata.component`, all components (including nested ones) and all services. Every dependency `ref`, `dependsOn` and `provides` entry must name one of them.
+Semantic integrity covers the problems the schema cannot catch. A `bom-ref` must be unique across `metadata.component`, all components (including nested ones) and all services. Every dependency `ref`, `dependsOn` and `provides` entry must name one of them, or a component or service listed under `metadata.tools` (CycloneDX 1.5 and later) or `formulation`. Tool and formulation entries are not included in the uniqueness check, because they may describe a component the SBOM also lists.
 
 ### CycloneDX completeness profile
 
