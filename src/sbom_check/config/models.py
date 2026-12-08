@@ -180,6 +180,7 @@ CYCLONEDX_CHECKS = (
     "no_components",
     "missing_dependency_graph",
     "invalid_purl",
+    "unrecognized_purl_type",
     "below_minimum_spec_version",
 )
 
@@ -191,6 +192,7 @@ def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
         "no_components": "ERROR",
         "missing_dependency_graph": "ERROR",
         "invalid_purl": "WARNING",
+        "unrecognized_purl_type": "INFO",
         "below_minimum_spec_version": "ERROR",
     }
 

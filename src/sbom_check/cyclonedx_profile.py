@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from packageurl import PackageURL
+from packageurl.validate import DEFINITIONS_BY_TYPE
 
 from cyclone_validator.validators import iter_bom_ref_holders
 from sbom_check.models import ValidationMessage, ValidationSeverity
@@ -162,30 +163,63 @@ def _check_component(
             )
 
     purl = component.get("purl")
-    if isinstance(purl, str) and purl and (problem := purl_problem(purl)):
+    if not (isinstance(purl, str) and purl and (problem := purl_problem(purl))):
+        return
+    check, reason = problem
+    if check == "unrecognized_purl_type":
         emit(
-            "invalid_purl",
-            f"Component {label} has a package URL (purl) that is not valid: "
-            f"{problem}. Vulnerability databases match components by purl, so "
-            "this component may be silently missed when the SBOM is scanned.",
+            check,
+            f"Component {label} has a package URL (purl) of type '{reason}', "
+            "which sbom-check does not recognize, so the purl could not be "
+            "checked against its ecosystem's rules. Vulnerability databases "
+            "match components by purl; if the type is not registered, this "
+            "component may be missed when the SBOM is scanned.",
             field_path=f"{path}.purl",
             found_value=purl,
             remediation=(
-                "Correct the purl so it follows the Package URL rules for its "
-                "ecosystem (https://github.com/package-url/purl-spec), for "
-                "example 'pkg:maven/org.apache.commons/commons-lang3@3.14.0'."
+                f"If '{reason}' is not a registered purl type "
+                "(https://github.com/package-url/purl-spec/tree/main/types), "
+                "use the registered type for the component's ecosystem, or "
+                "'generic' if it has none."
             ),
         )
+        return
+    emit(
+        check,
+        f"Component {label} has a package URL (purl) that is not valid: "
+        f"{reason}. Vulnerability databases match components by purl, so "
+        "this component may be silently missed when the SBOM is scanned.",
+        field_path=f"{path}.purl",
+        found_value=purl,
+        remediation=(
+            "Correct the purl so it follows the Package URL rules for its "
+            "ecosystem (https://github.com/package-url/purl-spec), for "
+            "example 'pkg:maven/org.apache.commons/commons-lang3@3.14.0'."
+        ),
+    )
 
 
-def purl_problem(purl: str) -> str | None:
-    """Return why a purl is invalid for its ecosystem, or None when it is valid."""
-    errors = [
-        message.message
-        for message in PackageURL.validate_string(purl)
-        if message.severity.value == "error"
-    ]
-    return "; ".join(errors) or None
+def purl_problem(purl: str) -> tuple[str, str] | None:
+    """Return the check a purl fails and why, or None when it is valid.
+
+    Returns:
+        ``("unrecognized_purl_type", type)`` when the purl parses but
+        packageurl has no rules for its type (this includes some registered
+        types, such as ``yocto``), ``("invalid_purl", reason)`` when
+        it does not parse or breaks its ecosystem's rules, otherwise None.
+    """
+    try:
+        parsed = PackageURL.from_string(purl)
+        if parsed.type not in DEFINITIONS_BY_TYPE:
+            return "unrecognized_purl_type", parsed.type
+        errors = [
+            message.message
+            for message in parsed.validate()
+            if message.severity.value == "error"
+        ]
+    except ValueError as error:
+        return "invalid_purl", str(error)
+    return ("invalid_purl", "; ".join(errors)) if errors else None
 
 
 def _iter_components(

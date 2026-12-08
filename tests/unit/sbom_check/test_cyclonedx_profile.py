@@ -281,7 +281,7 @@ def test_semantic_failures_are_hard_errors_even_with_relaxed_profile() -> None:
     [
         ("pkg:maven/commons-lang3@3.14", "Namespace is required"),
         ("not-a-purl", "scheme"),
-        ("pkg:notarealtype/x@1", "type"),
+        ("pkg:qualcomm/", "name component"),
     ],
 )
 def test_invalid_purl_is_warning_with_vulnerability_explanation(
@@ -297,6 +297,65 @@ def test_invalid_purl_is_warning_with_vulnerability_explanation(
     assert message.severity is ValidationSeverity.WARNING
     assert reason in message.message
     assert "silently missed" in message.message
+    assert result.overall_valid
+
+
+@pytest.mark.parametrize(
+    "purl",
+    [
+        "pkg:notarealtype/x@1",
+        "pkg:qualcomm/a/b@1",
+        "pkg:Qualcomm/a@1",
+        # Registered in the purl spec, but packageurl has no rules for it.
+        "pkg:yocto/meta/busybox@1.36.1",
+    ],
+)
+def test_unrecognized_purl_type_is_info_and_does_not_claim_unregistered(
+    purl: str,
+) -> None:
+    document = _complete()
+    document["components"][0]["purl"] = purl
+    purl_type = purl.split(":", 1)[1].split("/", 1)[0].lower()
+
+    result = _validate(document)
+
+    assert _rules(result) == ["cyclonedx_completeness.unrecognized_purl_type"]
+    message = result.messages[0]
+    assert message.severity is ValidationSeverity.INFO
+    assert message.message == (
+        f"Component 'requests@2.32.0' has a package URL (purl) of type "
+        f"'{purl_type}', which sbom-check does not recognize, so the purl could "
+        "not be checked against its ecosystem's rules. Vulnerability databases "
+        "match components by purl; if the type is not registered, this "
+        "component may be missed when the SBOM is scanned."
+    )
+    assert "Unexpected purl type" not in message.message
+    assert message.remediation == (
+        f"If '{purl_type}' is not a registered purl type "
+        "(https://github.com/package-url/purl-spec/tree/main/types), use the "
+        "registered type for the component's ecosystem, or 'generic' if it has "
+        "none."
+    )
+    assert message.found_value == purl
+    assert result.overall_valid
+
+
+@pytest.mark.parametrize("severity", ["WARNING", "OFF"])
+def test_unrecognized_purl_type_severity_is_configurable(severity: str) -> None:
+    document = _complete()
+    document["components"][0]["purl"] = "pkg:qualcomm/a@1"
+    config = SbomCheckConfig.create_qualcomm_cyclonedx()
+    config.cyclonedx_requirements = CycloneDXRequirementsConfig(
+        severities={"unrecognized_purl_type": severity, "invalid_purl": "ERROR"}
+    )
+
+    result = _validate(document, config=config)
+
+    assert [(m.rule_id, m.severity.value) for m in result.messages] == (
+        []
+        if severity == "OFF"
+        else [("cyclonedx_completeness.unrecognized_purl_type", severity)]
+    )
     assert result.overall_valid
 
 
