@@ -26,7 +26,13 @@
       "group": "python",
       "name": "requests",
       "version": "2.32.0",
-      "purl": "pkg:pypi/requests@2.32.0"
+      "purl": "pkg:pypi/requests@2.32.0",
+      "properties": [
+        {
+          "name": "example:origin",
+          "value": "synthetic"
+        }
+      ]
     },
     {
       "type": "library",

@@ -394,6 +394,48 @@ def test_lower_floor_with_warning_accepts_cyclonedx_1_2() -> None:
     assert result.overall_valid
 
 
+@pytest.mark.parametrize(
+    ("severity", "overall_valid"),
+    [("WARNING", True), ("ERROR", False)],
+)
+def test_cyclonedx_1_2_fixture_is_checked_by_the_profile(
+    severity: str, overall_valid: bool
+) -> None:
+    # 1.2 has only the array form of metadata.tools; supplier is new in 1.2.
+    document = json.loads((FIXTURES / "valid-1.2.json").read_text())
+    config = SbomCheckConfig.create_qualcomm_cyclonedx()
+    config.cyclonedx_requirements = CycloneDXRequirementsConfig(
+        severities={"below_minimum_spec_version": severity}
+    )
+
+    result = _validate(document, config=config)
+
+    assert result.core_valid, result.messages
+    assert result.spec_version == "1.2"
+    assert [(m.rule_id, m.severity.value) for m in result.messages] == [
+        ("cyclonedx_completeness.below_minimum_spec_version", severity)
+    ]
+    assert result.overall_valid is overall_valid
+
+
+def test_cyclonedx_1_2_fixture_missing_supplier_is_reported() -> None:
+    document = json.loads((FIXTURES / "valid-1.2.json").read_text())
+    del document["components"][1]["supplier"]
+    config = SbomCheckConfig.create_qualcomm_cyclonedx()
+    config.cyclonedx_requirements = CycloneDXRequirementsConfig(
+        severities={"below_minimum_spec_version": "OFF"}
+    )
+
+    result = _validate(document, config=config)
+
+    assert [(m.rule_id, m.field_path) for m in result.messages] == [
+        (
+            "cyclonedx_completeness.missing_component_field",
+            "$.components[1].supplier.name",
+        )
+    ]
+
+
 def test_profile_without_cyclonedx_section_keeps_hard_1_3_floor() -> None:
     document = _complete()
     document["specVersion"] = "1.2"

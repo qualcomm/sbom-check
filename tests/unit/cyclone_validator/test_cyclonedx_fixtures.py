@@ -13,30 +13,35 @@ from cyclone_validator import validators as cyclone_validators
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cyclonedx"
 EXPECTED_SCHEMA_VERSIONS = {
+    "1.2": SchemaVersion.V1_2,
     "1.3": SchemaVersion.V1_3,
     "1.4": SchemaVersion.V1_4,
     "1.5": SchemaVersion.V1_5,
     "1.6": SchemaVersion.V1_6,
     "1.7": SchemaVersion.V1_7,
 }
-VERSION_SPECIFIC_BOUNDARIES = (("1.5", "1.4"), ("1.6", "1.5"), ("1.7", "1.6"))
+VERSION_SPECIFIC_BOUNDARIES = (
+    ("1.3", "1.2"),
+    ("1.4", "1.3"),
+    ("1.5", "1.4"),
+    ("1.6", "1.5"),
+    ("1.7", "1.6"),
+)
 EXPECTED_VALID_SCHEMA_RESULTS = {
-    "1.3": (True, True, True, True, True),
-    "1.4": (False, True, True, True, True),
-    "1.5": (False, False, True, True, True),
-    "1.6": (False, False, False, True, True),
-    "1.7": (False, False, False, False, True),
+    "1.2": (True, True, True, True, True, True),
+    "1.3": (False, True, True, True, True, True),
+    "1.4": (False, False, True, True, True, True),
+    "1.5": (False, False, False, True, True, True),
+    "1.6": (False, False, False, False, True, True),
+    "1.7": (False, False, False, False, False, True),
 }
-EXPECTED_INVALID_SCHEMA_RESULTS = {
-    "1.3": (False, False, False, False, False),
-    "1.4": (False, False, False, False, False),
-    "1.5": (False, False, False, False, False),
-    "1.6": (False, False, False, False, False),
-    "1.7": (False, False, False, False, False),
-}
-VERSIONS = ("1.3", "1.4", "1.5", "1.6", "1.7")
+EXPECTED_INVALID_SCHEMA_RESULTS = dict.fromkeys(
+    ("1.2", "1.3", "1.4", "1.5", "1.6", "1.7"), (False,) * 6
+)
+VERSIONS = ("1.2", "1.3", "1.4", "1.5", "1.6", "1.7")
 SCHEMA_PAIRS = tuple((fixture, schema) for fixture in VERSIONS for schema in VERSIONS)
 EXPECTED_INVALID_PATHS = {
+    "1.2": {"$.components[0].type"},
     "1.3": {"$.components[0].type"},
     "1.4": {"$.components[0]"},
     "1.5": {"$.components[1].purl"},
