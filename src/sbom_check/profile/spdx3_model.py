@@ -185,6 +185,12 @@ def _context_prefixes(raw_context: Any) -> dict[str, str]:
     already covered by the pinned map, and any other remote context is
     ignored.
 
+    Inline prefixes only take effect when the adapter is used directly.
+    ``sbom_check.detection`` rejects any ``@context`` that is not a single
+    string before validation, so documents validated through
+    :class:`~sbom_check.engine.SbomCheckEngine` only ever use the pinned
+    SPDX 3.0.1 prefixes.
+
     Args:
         raw_context: The raw ``@context`` value: a URL string, an inline
             context dict, a list of those, or absent.

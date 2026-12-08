@@ -39,7 +39,6 @@ class ProfileStatus(str, Enum):
     FAILED = "failed"
     NOT_APPLICABLE = "not_applicable"
     SKIPPED = "skipped"
-    UNSUPPORTED = "unsupported"
 
 
 class RuleOutcome(str, Enum):

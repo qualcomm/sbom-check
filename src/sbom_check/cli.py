@@ -557,12 +557,10 @@ def _print_text_result(result: Any, file_path: str) -> None:
         console.print("[blue]Info: Profile Validation: NOT APPLICABLE[/blue]")
     elif profile_status is ProfileStatus.PASSED:
         console.print("[green]✅ Profile Validation: PASSED[/green]")
-    elif profile_status in (ProfileStatus.SKIPPED, ProfileStatus.UNSUPPORTED):
-        # A profile that could not be evaluated is not a profile that
-        # failed. Say which it was, and never call it a pass.
-        console.print(
-            f"[yellow]⚠️  Profile Validation: {profile_status.value.upper()}[/yellow]"
-        )
+    elif profile_status is ProfileStatus.SKIPPED:
+        # A profile with a rule that could not be evaluated is not a
+        # profile that failed, and it is never a pass.
+        console.print("[yellow]⚠️  Profile Validation: SKIPPED[/yellow]")
         _print_unevaluated_rules(result)
     else:
         console.print("[red]❌ Profile Validation: FAILED[/red]")

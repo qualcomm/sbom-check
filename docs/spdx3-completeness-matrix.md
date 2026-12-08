@@ -88,7 +88,7 @@ This is a factual summary, not an opinion, used to justify the classifications b
 
 ## 4. The matrix
 
-Severity column is **proposed**, not decided — see Section 7 for the rationale and Section 8
+Severity column is **proposed**, not decided — see Section 6 for the rationale and Section 7
 for open questions. "SPDX 2.3 source" cites the exact `rule_id` string from
 `src/sbom_check/engine.py` where one exists today, or the relevant config field in
 `SbomCheckConfig.create_default()` (`src/sbom_check/config/models.py`). Where no current rule
@@ -111,7 +111,7 @@ or config field exists, that is stated explicitly rather than implied.
 | Proposed rule ID | SPDX 2.3 source (rule_id / config field) | SPDX 3.0.1 mapping | Status | Proposed severity | Notes |
 |---|---|---|---|---|---|
 | `spdx3_completeness.package_name` | `missing_package_field` (`name`) | `software_Package.name` | EQUIVALENT | ERROR | Direct mapping. |
-| `spdx3_completeness.package_homepage` | `missing_package_field` (`homepage`) | `software_homePage` | EQUIVALENT | WARNING | Direct mapping; proposed as advisory — see Section 7. |
+| `spdx3_completeness.package_homepage` | `missing_package_field` (`homepage`) | `software_homePage` | EQUIVALENT | WARNING | Direct mapping; proposed as advisory — see Section 6. |
 
 ### Supplier & originator
 
@@ -230,7 +230,7 @@ default-profile question.
    `rule_coverage` as `skipped` with a pending-decision reason (visible, non-blocking); it
    becomes `unsupported` (blocking) only if a profile enables it.
 5. For `spdx3_completeness.package_purl`, should validation target the `software_packageUrl`
-   property, an `ExternalIdentifier` element with `externalIdentifierType: purl`, or both?
+   property, an `ExternalIdentifier` element with `externalIdentifierType: packageUrl`, or both?
 6. For `spdx3_completeness.license_list_version`, is tracking the SPDX license-list version a
    requirement Qualcomm wants carried into SPDX 3.0.1 at all, and if so, where in the 3.0.1
    model should it be recorded?

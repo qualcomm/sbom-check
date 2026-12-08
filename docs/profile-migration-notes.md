@@ -11,10 +11,10 @@ Requirements matrix:
 
 | If you… | You need to… |
 |---|---|
-| Validate only SPDX 2.3 documents | Nothing. Results are unchanged. |
+| Validate only SPDX 2.3 documents | Nothing. Findings are unchanged; JSON output gains an empty `rule_coverage` list. |
 | Have a custom config file | Nothing required. Existing files keep loading, including the legacy boolean `completeness_checks` shape. |
 | Validate SPDX 3.0.1 documents with `--profile default` | Expect new completeness failures. See [Behaviour change](#behaviour-change). |
-| Parse the JSON output | Two new fields (`rule_coverage`, and new `profile_status` values) and one bug fix. See [Output changes](#output-changes). |
+| Parse the JSON output | A new `rule_coverage` field, a new `profile_status` value (`skipped`), profile fields set for SPDX 3.0.1, and one bug fix. See [Output changes](#output-changes). |
 | Use `--profile basic_spdx` | Nothing. It remains core-specification-only. |
 
 ## SPDX 2.3 is unchanged
@@ -24,7 +24,13 @@ severities. The new completeness rules are all scoped to
 `spdx_versions: ["3.0.1"]`, so they never evaluate against a 2.3 document.
 
 This was verified by diffing the CLI JSON output for the sample documents
-before and after the change; the output is byte-identical.
+in `examples/` before and after the change. The findings are identical. The
+output differs in two ways that apply to every document:
+
+- Every result now has a `rule_coverage` key. It is an empty list for
+  SPDX 2.3 and CycloneDX documents.
+- JSON is no longer word-wrapped or passed through the console's markup
+  handling (see [JSON output is now parseable](#json-output-is-now-parseable)).
 
 ## Behaviour change
 
@@ -90,7 +96,7 @@ active rules.
 | `severity` | `ERROR` | `ERROR`, `WARNING`, or `INFO`. Overrides whatever the rule itself reports. |
 | `spdx_versions` | `["2.3", "3.0.1"]` | Specification versions the rule applies to, as bare versions. |
 | `description` | unset | Vendor-facing description of the requirement. |
-| `remediation` | unset | Vendor-facing fix instruction, used when the rule does not supply one. |
+| `remediation` | unset | Vendor-facing fix instruction. When set, it replaces the rule's built-in remediation text. |
 | `supported` | `true` | Set `false` for a requirement with no approved mapping. Reports `unsupported` and **blocks**. |
 
 ### Merging keeps your overrides narrow
@@ -140,20 +146,35 @@ Outcomes: `passed`, `failed`, `skipped` (disabled by configuration),
 unevaluated required rule fails closed, because a document must never be
 reported complete on the strength of a check that did not run.
 
-### `profile_status` has two new values
+### `profile_status` has a new value
 
-`skipped` and `unsupported` join `passed`, `failed`, and `not_applicable`.
-If you branch on this field, treat anything other than `passed` as "not
-verified" rather than assuming `failed`. A profile that could not be
-evaluated did not fail — it did not run.
+`skipped` joins `passed`, `failed`, and `not_applicable`. It means the
+profile reported no errors, but a rule the profile enables could not be
+evaluated (its `rule_coverage` outcome is `unsupported`), so the document
+is not reported valid. If you branch on this field, treat anything other
+than `passed` as "not verified" rather than assuming `failed`.
+
+### SPDX 3.0.1 results now carry profile fields
+
+Before this change, SPDX 3.0.1 results had `profile_status:
+"not_applicable"`, `profile_valid: null` and `profile_name: null`, because
+no profile ran. The completeness profile now runs, so SPDX 3.0.1 results
+report `profile_status` as `passed`, `failed` or `skipped`, set
+`profile_valid` to a boolean, and name the profile in `profile_name`.
+
+`spdx_valid` does not change. It is the legacy SPDX 2.3 core flag and stays
+`null` for SPDX 3.0.1 documents; read `core_valid` for the SPDX 3.0.1 core
+result.
 
 ### JSON output is now parseable
 
 JSON output was printed through the console renderer, which word-wrapped
 long string values and injected newlines inside JSON strings. Any
 sufficiently long message produced output that `json.loads` rejected; this
-is reproducible on `main` with the bundled `sample-invalid.spdx.json`. JSON
-now goes to stdout verbatim.
+is reproducible on `main` with the bundled `sample-invalid.spdx.json`. The
+renderer also treated bracketed text in messages as markup and dropped it,
+for example the `[type=value_error, ...]` part of a schema error. JSON now
+goes to stdout verbatim.
 
 If you worked around this by stripping newlines or using the text output,
 you can stop.
@@ -190,10 +211,15 @@ reported either way. To see profile results in isolation, read
 Element ids, references and vocabulary values (`relationshipType`,
 `externalIdentifierType`) are compared after JSON-LD compact-IRI expansion,
 so `spdx:Foo` and `https://spdx.org/rdf/3.0.1/terms/Foo` are the same id. The
-prefixes used are the one the SPDX 3.0.1 context defines (`spdx:`), pinned in
-`spdx3_model.py`, plus any prefixes the document defines in an inline
-`@context`. Remote contexts are never fetched, and relative ids are not
+prefix used is the one the SPDX 3.0.1 context defines (`spdx:`), pinned in
+`spdx3_model.py`. Remote contexts are never fetched, and relative ids are not
 resolved against `@base`.
+
+The adapter in `spdx3_model.py` also applies prefixes that a document defines
+in an inline `@context`, but `sbom-check` never reaches that code today:
+detection rejects any `@context` that is not a single SPDX 3.0.1 context URL string
+(`unsupported_spdx3_context_form`) before validation runs. It only applies
+when `Spdx3Document` is used directly.
 
 A license reference of the form `https://spdx.org/licenses/<id>` resolves
 only if `<id>` is a license or exception id on the SPDX License List. The list

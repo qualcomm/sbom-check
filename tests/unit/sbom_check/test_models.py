@@ -332,13 +332,14 @@ def test_document_format_enum_includes_spdx3():
     assert DocumentFormat.UNKNOWN.value == "unknown"
 
 
-def test_profile_status_enum_adds_skipped_and_unsupported():
-    """ProfileStatus gains SKIPPED/UNSUPPORTED; original members are unchanged."""
-    assert ProfileStatus.PASSED.value == "passed"
-    assert ProfileStatus.FAILED.value == "failed"
-    assert ProfileStatus.NOT_APPLICABLE.value == "not_applicable"
-    assert ProfileStatus.SKIPPED.value == "skipped"
-    assert ProfileStatus.UNSUPPORTED.value == "unsupported"
+def test_profile_status_enum_adds_skipped():
+    """ProfileStatus gains SKIPPED; original members are unchanged."""
+    assert {status.value for status in ProfileStatus} == {
+        "passed",
+        "failed",
+        "not_applicable",
+        "skipped",
+    }
 
 
 def test_rule_outcome_enum_values():
