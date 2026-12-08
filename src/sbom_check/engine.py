@@ -11,12 +11,15 @@ from typing import TYPE_CHECKING, Any
 from warnings import warn
 
 from sbom_check.config.loader import ConfigLoader
-from sbom_check.config.models import CycloneDXRequirementsConfig
 from sbom_check.cyclonedx_profile import (
     validate_cyclonedx_completeness,
     version_tuple,
 )
-from sbom_check.detection import UnsupportedDocumentError, detect_document
+from sbom_check.detection import (
+    LEGACY_CYCLONEDX_FLOOR,
+    UnsupportedDocumentError,
+    detect_document,
+)
 from sbom_check.models import (
     DocumentFormat,
     ProfileStatus,
@@ -29,7 +32,7 @@ from spdx_validator.engine import ValidationEngine
 from spdx_validator.models import DEFAULT_FILES_ANALYZED
 
 if TYPE_CHECKING:
-    from sbom_check.config.models import SbomCheckConfig
+    from sbom_check.config.models import CycloneDXRequirementsConfig, SbomCheckConfig
     from sbom_validator.engine import ValidatorEngine
 
 
@@ -202,18 +205,20 @@ class SbomCheckEngine:
             and self.config.cyclonedx_requirements is None
             and detected.spec_version is not None
             and version_tuple(detected.spec_version)
-            < version_tuple(_DEFAULT_CYCLONEDX_FLOOR)
+            < version_tuple(LEGACY_CYCLONEDX_FLOOR)
         ):
             # Without a CycloneDX profile there is no configured floor or
             # severity, so keep the long-standing hard minimum.
-            return self._unsupported_result(
-                UnsupportedDocumentError(
-                    f"Unsupported CycloneDX version '{detected.spec_version}'; "
-                    f"CycloneDX {detected.spec_version} is below the supported "
-                    f"minimum of {_DEFAULT_CYCLONEDX_FLOOR}",
-                    rule_id="unsupported_version",
-                ),
+            return self._early_failure_result(
+                f"CycloneDX {detected.spec_version} is accepted only by a "
+                "profile with a cyclonedx_requirements section; profiles "
+                "without one, such as this one, require CycloneDX "
+                f"{LEGACY_CYCLONEDX_FLOOR} or newer.",
+                rule_id="unsupported_version",
                 file_path=file_path,
+                document_format=detected.format,
+                spec_version=detected.spec_version,
+                profile_name=self.config.metadata.name,
             )
 
         selected_engine = (
@@ -257,9 +262,19 @@ class SbomCheckEngine:
 
     @staticmethod
     def _early_failure_result(
-        message: str, *, rule_id: str, file_path: str | None = None
+        message: str,
+        *,
+        rule_id: str,
+        file_path: str | None = None,
+        document_format: DocumentFormat = DocumentFormat.UNKNOWN,
+        spec_version: str | None = None,
+        profile_name: str | None = None,
     ) -> SbomCheckResult:
-        """Create a format-neutral result for failures before validation."""
+        """Create a result for failures before validation.
+
+        The result is format-neutral unless the caller passes the detected
+        ``document_format``, ``spec_version`` and the rejecting ``profile_name``.
+        """
         return SbomCheckResult(
             overall_valid=False,
             spdx_valid=None,
@@ -274,10 +289,10 @@ class SbomCheckEngine:
                 )
             ],
             summary=ValidationSummary(errors=1, failed_rules=1),
-            profile_name=None,
+            profile_name=profile_name,
             file_path=file_path,
-            document_format=DocumentFormat.UNKNOWN,
-            spec_version=None,
+            document_format=document_format,
+            spec_version=spec_version,
         )
 
     def _validate_cyclonedx_profile(
@@ -582,6 +597,3 @@ class SbomCheckEngine:
                 return None
 
         return current
-
-
-_DEFAULT_CYCLONEDX_FLOOR = CycloneDXRequirementsConfig().minimum_spec_version

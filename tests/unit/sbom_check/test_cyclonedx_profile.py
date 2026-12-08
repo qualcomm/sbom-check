@@ -20,7 +20,7 @@ from sbom_check.config.models import (
     SbomCheckConfig,
 )
 from sbom_check.engine import SbomCheckEngine
-from sbom_check.models import ProfileStatus, ValidationSeverity
+from sbom_check.models import DocumentFormat, ProfileStatus, ValidationSeverity
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "cyclonedx"
 
@@ -400,8 +400,28 @@ def test_profile_without_cyclonedx_section_keeps_hard_1_3_floor() -> None:
 
     result = _validate(document, profile_name="basic_spdx")
 
-    assert result.messages[0].rule_id == "unsupported_version"
+    assert _rules(result) == ["unsupported_version"]
+    assert result.messages[0].message == (
+        "CycloneDX 1.2 is accepted only by a profile with a "
+        "cyclonedx_requirements section; profiles without one, such as this "
+        "one, require CycloneDX 1.3 or newer."
+    )
+    assert result.document_format is DocumentFormat.CYCLONEDX
+    assert result.spec_version == "1.2"
+    assert result.profile_name == "Basic SPDX 2.3 Compliance"
+    assert not result.core_valid
+    assert not result.overall_valid
     assert result.profile_status is ProfileStatus.NOT_APPLICABLE
+
+
+def test_profile_without_cyclonedx_section_accepts_cyclonedx_1_3() -> None:
+    document = json.loads((FIXTURES / "valid-1.3.json").read_text())
+
+    result = _validate(document, profile_name="basic_spdx")
+
+    assert result.messages == []
+    assert result.overall_valid
+    assert result.spec_version == "1.3"
 
 
 def test_profile_without_cyclonedx_section_is_not_applicable() -> None:

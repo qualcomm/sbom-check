@@ -21,6 +21,9 @@ SPDX3_SUPPORTED_VERSION = "3.0.1"
 # decision (cyclonedx_requirements.minimum_spec_version), not a detection one.
 SUPPORTED_CYCLONEDX_VERSIONS = frozenset({"1.2", "1.3", "1.4", "1.5", "1.6", "1.7"})
 MINIMUM_CYCLONEDX_VERSION = "1.2"
+# Profiles without a cyclonedx_requirements section have no configured floor;
+# they keep rejecting CycloneDX below 1.3, as sbom-check always has.
+LEGACY_CYCLONEDX_FLOOR = "1.3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +242,7 @@ def _is_older_cyclonedx_version(version: str) -> bool:
 
 
 __all__ = [
+    "LEGACY_CYCLONEDX_FLOOR",
     "MINIMUM_CYCLONEDX_VERSION",
     "SUPPORTED_CYCLONEDX_VERSIONS",
     "DetectedDocument",
