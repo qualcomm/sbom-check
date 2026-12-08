@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from rich.console import Console
+from rich.markup import escape
 
 try:
     from sbom_check._version import version as __version__
@@ -517,8 +518,12 @@ def _print_unevaluated_rules(result: Any) -> None:
     for entry in coverage:
         if not getattr(entry, "blocks_completeness", False):
             continue
-        reason = f": {entry.reason}" if entry.reason else ""
-        console.print(f"[yellow]   • {entry.rule_id} not evaluated{reason}[/yellow]")
+        # Rule ids come from user configuration and reasons can carry
+        # exception text, so neither may be read as console markup.
+        reason = f": {escape(entry.reason)}" if entry.reason else ""
+        console.print(
+            f"[yellow]   • {escape(entry.rule_id)} not evaluated{reason}[/yellow]"
+        )
 
 
 def _print_text_result(result: Any, file_path: str) -> None:
@@ -564,6 +569,7 @@ def _print_text_result(result: Any, file_path: str) -> None:
         _print_unevaluated_rules(result)
     else:
         console.print("[red]❌ Profile Validation: FAILED[/red]")
+        _print_unevaluated_rules(result)
 
     # Messages
     if result.messages:

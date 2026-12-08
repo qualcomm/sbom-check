@@ -3,6 +3,7 @@
 
 """Unit tests for CLI module."""
 
+import io
 import json
 import re
 import subprocess
@@ -16,6 +17,7 @@ from urllib.error import URLError
 import pytest
 import yaml
 from click.testing import CliRunner
+from rich.console import Console
 
 import sbom_check.cli as sbom_cli
 from sbom_check.cli import (
@@ -27,7 +29,10 @@ from sbom_check.cli import (
 )
 from sbom_check.config.loader import ConfigLoader
 from sbom_check.models import (
+    DocumentFormat,
     ProfileStatus,
+    RuleCoverage,
+    RuleOutcome,
     SbomCheckResult,
     ValidationMessage,
     ValidationSeverity,
@@ -1321,3 +1326,47 @@ def test_generate_config_output_is_loadable_yaml(tmp_path):
     config_path.write_text(result.output, encoding="utf-8")
     reloaded = ConfigLoader().load_from_file(config_path)
     assert len(reloaded.compliance_requirements.completeness_checks) == len(checks)
+
+
+def _render_text_result(result: object) -> str:
+    """Render a result through the real console and return the plain text."""
+    recording = Console(record=True, width=200, file=io.StringIO())
+    with patch("sbom_check.cli.console", recording):
+        _print_text_result(result, "bom.spdx.json")
+    return recording.export_text()
+
+
+def _coverage_result(profile_status: ProfileStatus) -> SbomCheckResult:
+    return SbomCheckResult(
+        overall_valid=False,
+        spdx_valid=None,
+        profile_valid=profile_status is not ProfileStatus.FAILED,
+        core_valid=True,
+        profile_status=profile_status,
+        document_format=DocumentFormat.SPDX3,
+        spec_version="3.0.1",
+        rule_coverage=[
+            RuleCoverage(
+                rule_id="spdx3_completeness.package_name", outcome=RuleOutcome.FAILED
+            ),
+            RuleCoverage(
+                rule_id="custom.[bold]rule",
+                outcome=RuleOutcome.UNSUPPORTED,
+                reason="evaluation failed: KeyError('[red]x')",
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "profile_status", [ProfileStatus.SKIPPED, ProfileStatus.FAILED]
+)
+def test_text_output_names_unevaluated_rules(profile_status: ProfileStatus) -> None:
+    """Unevaluated rules are listed whether the profile is skipped or failed."""
+    output = _render_text_result(_coverage_result(profile_status))
+
+    assert (
+        "• custom.[bold]rule not evaluated: evaluation failed: KeyError('[red]x')"
+        in output
+    )
+    assert "package_name not evaluated" not in output
