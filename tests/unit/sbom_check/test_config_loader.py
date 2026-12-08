@@ -3,6 +3,8 @@
 
 """Unit tests for configuration loader."""
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -435,15 +437,7 @@ def test_merge_with_preserves_unoverridden_default_spdx3_completeness_checks():
         ValidationSeverity.ERROR
     )
 
-    # NOTE: merge_with() merges `completeness_checks` as a whole dict value
-    # (model_dump() -> plain dict -> recursive dict merge), and
-    # merge_dicts() only recurses into keys present in BOTH base and
-    # override dicts. Since override's completeness_checks dict contains
-    # only "spdx3_completeness.package_homepage", that single key is
-    # replaced wholesale, and the override dict otherwise does not
-    # contain any of the other 20 rule_id keys to collide with -- so the
-    # other 20 keys from base pass through unchanged. This test asserts
-    # that ACTUAL (correct, as it happens) behavior.
+    # Rules the override does not name pass through unchanged.
     base_checks = base.compliance_requirements.completeness_checks
     for rule_id, base_rule in base_checks.items():
         if rule_id == "spdx3_completeness.package_homepage":
@@ -457,6 +451,111 @@ def test_merge_with_preserves_unoverridden_default_spdx3_completeness_checks():
         assert merged_rule.remediation == base_rule.remediation, rule_id
 
     assert len(checks) == 21
+
+
+_HOMEPAGE = "spdx3_completeness.package_homepage"
+_COPYRIGHT = "spdx3_completeness.copyright_text"
+_CPE = "spdx3_completeness.package_cpe"
+
+
+def _rule_fields(rule: CompletenessCheckRule) -> dict[str, Any]:
+    return rule.model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "entry", "changed"),
+    [
+        (_HOMEPAGE, {"enabled": True}, {}),
+        (_COPYRIGHT, True, {}),
+        (_COPYRIGHT, False, {"enabled": False}),
+        (_CPE, {"remediation": "custom"}, {"remediation": "custom"}),
+        # Setting a field to the model default is still an explicit override.
+        (_COPYRIGHT, {"severity": "ERROR"}, {"severity": "ERROR"}),
+        (_HOMEPAGE, {"remediation": None}, {"remediation": None}),
+        (_HOMEPAGE, {"spdx_versions": ["2.3"]}, {"spdx_versions": ["2.3"]}),
+    ],
+)
+def test_partial_rule_override_changes_only_the_fields_it_sets(
+    rule_id: str, entry: Any, changed: dict[str, Any]
+) -> None:
+    """Overriding one field of a default rule keeps the rule's other fields."""
+    base = SbomCheckConfig.create_default()
+    override = SbomCheckConfig(
+        metadata={"name": "n", "version": "1.0"},
+        compliance_requirements={"completeness_checks": {rule_id: entry}},
+    )
+
+    merged = base.merge_with(override).compliance_requirements.completeness_checks
+
+    base_rule = base.compliance_requirements.completeness_checks[rule_id]
+    assert base_rule.severity is ValidationSeverity.WARNING
+    assert _rule_fields(merged[rule_id]) == {**_rule_fields(base_rule), **changed}
+
+
+def test_override_of_an_unlisted_rule_uses_model_defaults() -> None:
+    """A rule id the base profile does not list gets the model defaults."""
+    base = SbomCheckConfig.create_default()
+    override = SbomCheckConfig(
+        metadata={"name": "n", "version": "1.0"},
+        compliance_requirements={
+            "completeness_checks": {
+                "spdx3_completeness.package_purl": {"enabled": True}
+            }
+        },
+    )
+
+    merged = base.merge_with(override).compliance_requirements.completeness_checks
+
+    assert _rule_fields(merged["spdx3_completeness.package_purl"]) == _rule_fields(
+        CompletenessCheckRule()
+    )
+
+
+def test_partial_overrides_from_a_config_file_keep_profile_fields(tmp_path):
+    """Partial and legacy entries in a config file keep the profile's severity."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "metadata:\n"
+        "  name: Custom\n"
+        "  version: '1.0'\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        f"    {_HOMEPAGE}: {{enabled: true}}\n"
+        f"    {_COPYRIGHT}: true\n"
+        f"    {_CPE}: {{remediation: custom}}\n",
+        encoding="utf-8",
+    )
+    loader = ConfigLoader()
+    profile = loader.load_profile("default").compliance_requirements.completeness_checks
+
+    loaded = loader.load_with_profile(
+        "default",
+        config_path,
+        overrides={
+            "compliance_requirements": {
+                "completeness_checks": {_HOMEPAGE: {"severity": "INFO"}}
+            }
+        },
+    ).compliance_requirements.completeness_checks
+
+    assert _rule_fields(loaded[_HOMEPAGE]) == {
+        **_rule_fields(profile[_HOMEPAGE]),
+        "severity": "INFO",
+    }
+    assert _rule_fields(loaded[_COPYRIGHT]) == _rule_fields(profile[_COPYRIGHT])
+    assert _rule_fields(loaded[_CPE]) == {
+        **_rule_fields(profile[_CPE]),
+        "remediation": "custom",
+    }
+    assert {
+        rule_id: _rule_fields(rule)
+        for rule_id, rule in loaded.items()
+        if rule_id not in {_HOMEPAGE, _CPE}
+    } == {
+        rule_id: _rule_fields(rule)
+        for rule_id, rule in profile.items()
+        if rule_id not in {_HOMEPAGE, _CPE}
+    }
 
 
 def test_saved_config_contains_no_python_object_tags(tmp_path):

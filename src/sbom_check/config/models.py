@@ -219,10 +219,11 @@ class ComplianceRequirementsConfig(BaseModel):
         Existing configuration files in the wild use the legacy shape
         ``{"require_x": true}``, where the value is a plain bool meaning
         "enabled". This normalizes any bool value in the mapping to
-        ``CompletenessCheckRule(enabled=<bool>)`` before standard
-        validation runs, so legacy config files keep loading unchanged.
-        Non-bool values (e.g. already-structured dicts) pass through
-        untouched.
+        ``{"enabled": <bool>}`` before standard validation runs, so legacy
+        config files keep loading unchanged. Only ``enabled`` counts as
+        set, so merging the entry over a profile's rule keeps that rule's
+        other fields. Non-bool values (e.g. already-structured dicts) pass
+        through untouched.
 
         Args:
             value: The raw ``completeness_checks`` mapping as parsed from
@@ -230,7 +231,7 @@ class ComplianceRequirementsConfig(BaseModel):
 
         Returns:
             Any: The mapping with any bool values replaced by
-            ``CompletenessCheckRule`` instances; non-dict input is
+            ``{"enabled": <bool>}`` mappings; non-dict input is
             returned unchanged.
         """
         if not isinstance(value, dict):
@@ -238,7 +239,7 @@ class ComplianceRequirementsConfig(BaseModel):
         coerced: dict[str, Any] = {}
         for key, entry in value.items():
             if isinstance(entry, bool):
-                coerced[key] = CompletenessCheckRule(enabled=entry)
+                coerced[key] = {"enabled": entry}
             else:
                 coerced[key] = entry
         return coerced
@@ -648,10 +649,20 @@ class SbomCheckConfig(BaseModel):
         )
 
     def merge_with(self, other: SbomCheckConfig) -> SbomCheckConfig:
-        """Merge this configuration with another, with other taking precedence."""
+        """Merge this configuration with another, with other taking precedence.
+
+        A ``completeness_checks`` entry in ``other`` overrides only the
+        fields it sets. Overriding one field of a profile's rule keeps the
+        rule's other fields, such as its severity, instead of resetting them
+        to the model defaults.
+        """
         # This is a simplified merge - in practice, you'd want more sophisticated merging
         merged_dict = self.model_dump()
         other_dict = other.model_dump()
+        other_dict["compliance_requirements"]["completeness_checks"] = {
+            rule_id: rule.model_dump(exclude_unset=True)
+            for rule_id, rule in other.compliance_requirements.completeness_checks.items()
+        }
 
         # Simple recursive merge
         def merge_dicts(

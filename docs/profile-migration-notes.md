@@ -95,10 +95,21 @@ active rules.
 
 ### Merging keeps your overrides narrow
 
-Overriding one rule leaves the rest at their defaults — the merge only
-descends into keys present in both configurations. Overriding
-`spdx3_completeness.package_supplier` does not drop the other twenty
-rules.
+A `completeness_checks` entry in your configuration changes only the fields
+it sets. Every other field keeps the value from the profile you start from:
+
+```yaml
+compliance_requirements:
+  completeness_checks:
+    # Stays a WARNING scoped to 3.0.1, with the profile's description and
+    # remediation; only `enabled` is set.
+    spdx3_completeness.copyright_text: true
+    # Only the remediation text changes.
+    spdx3_completeness.package_cpe: {remediation: "Add the vendor CPE."}
+```
+
+Rules you do not name are left as the profile defines them. The "Default"
+column above applies only to a rule id the profile does not list.
 
 ## Output changes
 
