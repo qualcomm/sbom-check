@@ -429,7 +429,7 @@ def main(  # noqa: PLR0917,RUF100
         sys.exit(0 if overall_valid else 1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -457,7 +457,7 @@ def _generate_config(loader: ConfigLoader, profile: str) -> None:
         # the console word-wraps long values into invalid YAML.
         click.echo(template)
     except Exception as e:
-        console.print(f"[red]Error generating config template: {e}[/red]")
+        console.print(f"[red]Error generating config template: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -480,11 +480,11 @@ def _validate_config_file(loader: ConfigLoader, config_path: str) -> None:
         else:
             console.print(f"[red]❌ Configuration file has errors: {config_path}[/red]")
             for error in errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error validating config file: {e}[/red]")
+        console.print(f"[red]Error validating config file: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -528,14 +528,14 @@ def _print_unevaluated_rules(result: Any) -> None:
 
 def _print_text_result(result: Any, file_path: str) -> None:
     """Print validation result in text format."""
-    console.print(f"\n[bold]Validation Results for: {file_path}[/bold]")
+    console.print(f"\n[bold]Validation Results for: {escape(str(file_path))}[/bold]")
     profile_status = _result_profile_status(result)
     profile_name = (
         result.profile_name
         if profile_status is not ProfileStatus.NOT_APPLICABLE
         else "N/A"
     )
-    console.print(f"Profile: {profile_name or 'Unknown'}")
+    console.print(f"Profile: {escape(str(profile_name or 'Unknown'))}")
 
     # Overall status
     if result.overall_valid:
@@ -603,29 +603,33 @@ def _print_text_result(result: Any, file_path: str) -> None:
 
 
 def _print_message(msg: Any, color: str) -> None:
-    """Print a single validation message."""
-    console.print(f"  [{color}]• {msg.message}[/{color}]")
+    """Print a single validation message.
+
+    Message fields carry document values and user-configured text, so they
+    are escaped and never read as console markup.
+    """
+    console.print(f"  [{color}]• {escape(str(msg.message))}[/{color}]")
 
     if msg.field_path:
-        console.print(f"    Field: {msg.field_path}")
+        console.print(f"    Field: {escape(str(msg.field_path))}")
 
     if msg.json_path:
-        console.print(f"    JSON path: {msg.json_path}")
+        console.print(f"    JSON path: {escape(str(msg.json_path))}")
 
     if msg.affected_element:
-        console.print(f"    Affected element: {msg.affected_element}")
+        console.print(f"    Affected element: {escape(str(msg.affected_element))}")
 
     if msg.found_value is not None:
-        console.print(f"    Found: {msg.found_value}")
+        console.print(f"    Found: {escape(str(msg.found_value))}")
 
     if msg.expected_value is not None:
-        console.print(f"    Expected: {msg.expected_value}")
+        console.print(f"    Expected: {escape(str(msg.expected_value))}")
 
     if msg.section_reference:
-        console.print(f"    Reference: {msg.section_reference}")
+        console.print(f"    Reference: {escape(str(msg.section_reference))}")
 
     if msg.remediation:
-        console.print(f"    Remediation: {msg.remediation}")
+        console.print(f"    Remediation: {escape(str(msg.remediation))}")
 
 
 def _rule_coverage_payload(result: Any) -> list[dict[str, Any]]:

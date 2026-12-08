@@ -1370,3 +1370,69 @@ def test_text_output_names_unevaluated_rules(profile_status: ProfileStatus) -> N
         in output
     )
     assert "package_name not evaluated" not in output
+
+
+def test_text_output_prints_message_fields_literally() -> None:
+    """Bracketed text in messages, values and remediation is not markup."""
+    result = _coverage_result(ProfileStatus.FAILED)
+    result.messages = [
+        ValidationMessage(
+            severity=ValidationSeverity.ERROR,
+            message="created '2026-01-15[/]T00:00:00Z' is not valid",
+            rule_id="spdx3_completeness.creation_timestamp",
+            field_path="_:ci",
+            found_value="2026-01-15[/]T00:00:00Z",
+            remediation="Set suppliedBy [/] or ask [bold]legal",
+        )
+    ]
+
+    output = _render_text_result(result)
+
+    assert "• created '2026-01-15[/]T00:00:00Z' is not valid" in output
+    assert "Found: 2026-01-15[/]T00:00:00Z" in output
+    assert "Remediation: Set suppliedBy [/] or ask [bold]legal" in output
+
+
+def test_validate_config_prints_unknown_rule_ids_literally(tmp_path: Path) -> None:
+    """A mistyped rule id containing brackets is reported as written."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "metadata: {name: c, version: '1.0'}\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        "    'spdx3_completeness.[bold]x': {enabled: false}\n",
+        encoding="utf-8",
+    )
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "'spdx3_completeness.[bold]x'" in recording.export_text()
+
+
+@pytest.mark.parametrize("args", [["--validate-config"], ["--config"]])
+def test_invalid_config_error_is_printed_literally(
+    tmp_path: Path, temp_spdx_file: Path, args: list[str]
+) -> None:
+    """A config error quoting bracketed values does not crash the console."""
+    config_path = tmp_path / "bad.yaml"
+    config_path.write_text(
+        "metadata: {name: c, version: '1.0'}\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        "    'x[/]': {severity: '[/]'}\n",
+        encoding="utf-8",
+    )
+    recording = Console(record=True, width=400, file=io.StringIO())
+    argv = [*args, str(config_path)]
+    if args == ["--config"]:
+        argv.append(str(temp_spdx_file))
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, argv)
+
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert result.exit_code == 3
+    assert "[/]" in recording.export_text()
