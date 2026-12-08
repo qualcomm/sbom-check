@@ -38,6 +38,24 @@ class ProfileStatus(str, Enum):
     PASSED = "passed"
     FAILED = "failed"
     NOT_APPLICABLE = "not_applicable"
+    SKIPPED = "skipped"
+    UNSUPPORTED = "unsupported"
+
+
+class RuleOutcome(str, Enum):
+    """Outcome of attempting to evaluate a single completeness rule.
+
+    ``UNSUPPORTED`` means the rule has no mapping for the document's
+    version or could not be evaluated at all. It must never be treated
+    as a pass: a document cannot be reported as complete when a
+    required rule never actually ran.
+    """
+
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    NOT_APPLICABLE = "not_applicable"
+    UNSUPPORTED = "unsupported"
 
 
 class ValidationMessage(BaseModel):
@@ -100,6 +118,30 @@ class ValidationSummary(BaseModel):
         return (self.passed_rules / self.total_rules) * 100
 
 
+class RuleCoverage(BaseModel):
+    """Record of whether and how a single completeness rule was executed."""
+
+    rule_id: str
+    outcome: RuleOutcome
+    severity: ValidationSeverity | None = None
+    description: str | None = None
+    reason: str | None = None
+
+    @property
+    def blocks_completeness(self) -> bool:
+        """Return whether this entry must prevent a document from passing as complete.
+
+        An ``UNSUPPORTED`` outcome means a required rule was never
+        actually evaluated. Such a rule must fail closed rather than be
+        silently ignored, otherwise a document could be reported as
+        "complete" when a required completeness check never ran.
+
+        Returns:
+            bool: True when ``outcome`` is ``RuleOutcome.UNSUPPORTED``.
+        """
+        return self.outcome is RuleOutcome.UNSUPPORTED
+
+
 class SbomCheckResult(BaseModel):
     """Complete validation result combining core validation and profile results."""
 
@@ -114,6 +156,7 @@ class SbomCheckResult(BaseModel):
     file_path: str | None = None
     document_format: DocumentFormat = DocumentFormat.UNKNOWN
     spec_version: str | None = None
+    rule_coverage: list[RuleCoverage] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -150,11 +193,36 @@ class SbomCheckResult(BaseModel):
         spec_version: str | None = None,
         *,
         core_result: ValidationResultProtocol | None = None,
+        profile_rule_coverage: list[RuleCoverage] | None = None,
     ) -> SbomCheckResult:
         """Combine a validation result with optional profile results.
 
         The first positional parameter retains its historical ``spdx_result``
         meaning. New callers should pass ``core_result`` by keyword.
+
+        Args:
+            spdx_result: Legacy positional alias for ``core_result``.
+            profile_result: Previously combined profile validation result,
+                if any.
+            profile_name: Name of the profile that was applied.
+            file_path: Path of the document that was validated.
+            document_format: Format of the document that was validated.
+            spec_version: Specification version of the document.
+            core_result: Result object from the core validator, exposing
+                ``is_valid`` and ``messages``.
+            profile_rule_coverage: Execution records for individual
+                completeness rules evaluated for this document. Any entry
+                whose ``blocks_completeness`` is True (i.e. an
+                ``UNSUPPORTED`` outcome) forces ``overall_valid`` to False
+                and, when the profile would otherwise be ``PASSED``,
+                downgrades ``profile_status`` to ``SKIPPED``.
+
+        Returns:
+            SbomCheckResult: The combined validation result.
+
+        Raises:
+            TypeError: If both or neither of ``core_result`` and
+                ``spdx_result`` are provided.
         """
         using_legacy_spdx_result = spdx_result is not None
         if spdx_result is not None and core_result is not None:
@@ -185,16 +253,29 @@ class SbomCheckResult(BaseModel):
         # Calculate summary statistics
         summary = cls._calculate_summary(messages)
 
+        rule_coverage = profile_rule_coverage or []
+        has_unevaluated_rules = any(
+            coverage.blocks_completeness for coverage in rule_coverage
+        )
+
         # Determine validity
         core_valid = core_result.is_valid
-        is_spdx_document = document_format is DocumentFormat.SPDX
-        spdx_valid = core_valid if is_spdx_document else None
+        # ``spdx_valid`` is the legacy SPDX 2.3 core flag and stays ``None``
+        # for every other format; ``core_valid`` covers all formats.
+        is_spdx2_document = document_format is DocumentFormat.SPDX
+        spdx_valid = core_valid if is_spdx2_document else None
 
+        # SPDX 2.3 keeps its historical behaviour of reporting a profile
+        # result even when none was passed. For SPDX 3.0.1 a profile result
+        # is reported only when the profile actually ran.
+        profile_ran = is_spdx2_document or (
+            document_format is DocumentFormat.SPDX3 and profile_result is not None
+        )
         profile_valid: bool | None
-        if is_spdx_document:
+        if profile_ran:
             profile_valid = profile_result.overall_valid if profile_result else True
-            profile_status = (
-                ProfileStatus.PASSED if profile_valid else ProfileStatus.FAILED
+            profile_status = cls._resolve_profile_status(
+                profile_valid, has_unevaluated_rules
             )
         else:
             profile_valid = profile_result.overall_valid if profile_result else None
@@ -204,6 +285,7 @@ class SbomCheckResult(BaseModel):
             core_valid
             and (profile_result is None or profile_result.overall_valid)
             and summary.errors == 0
+            and not has_unevaluated_rules
         )
         return cls(
             overall_valid=overall_valid,
@@ -213,11 +295,33 @@ class SbomCheckResult(BaseModel):
             profile_status=profile_status,
             messages=messages,
             summary=summary,
-            profile_name=profile_name if is_spdx_document else None,
+            profile_name=profile_name if profile_ran else None,
             file_path=file_path,
             document_format=document_format,
             spec_version=spec_version,
+            rule_coverage=rule_coverage,
         )
+
+    @classmethod
+    def _resolve_profile_status(
+        cls, profile_valid: bool, has_unevaluated_rules: bool
+    ) -> ProfileStatus:
+        """Resolve the profile status for an SPDX document.
+
+        Args:
+            profile_valid: Whether the profile result (if any) was valid.
+            has_unevaluated_rules: Whether any required rule was never
+                actually evaluated, in which case the profile must not
+                be reported as PASSED.
+
+        Returns:
+            ProfileStatus: SKIPPED when a required rule was never
+            evaluated, otherwise PASSED or FAILED based on
+            ``profile_valid``.
+        """
+        if has_unevaluated_rules and profile_valid:
+            return ProfileStatus.SKIPPED
+        return ProfileStatus.PASSED if profile_valid else ProfileStatus.FAILED
 
     @classmethod
     def _convert_validation_messages(cls, core_result: Any) -> list[ValidationMessage]:
@@ -356,3 +460,46 @@ class SbomCheckResult(BaseModel):
     def has_warnings(self) -> bool:
         """Check if the result contains any warning messages."""
         return self.summary.warnings > 0
+
+    def rules_by_outcome(self, outcome: RuleOutcome) -> list[RuleCoverage]:
+        """Get all rule coverage entries with a specific outcome.
+
+        Args:
+            outcome: The outcome to filter by.
+
+        Returns:
+            list[RuleCoverage]: Coverage entries matching ``outcome``.
+        """
+        return [
+            coverage for coverage in self.rule_coverage if coverage.outcome == outcome
+        ]
+
+    def has_unevaluated_rules(self) -> bool:
+        """Check whether any required rule was never actually evaluated.
+
+        Returns:
+            bool: True if any coverage entry has ``blocks_completeness``
+            set, meaning a required rule could not be evaluated and the
+            document must not be reported as complete.
+        """
+        return any(coverage.blocks_completeness for coverage in self.rule_coverage)
+
+    def add_rule_coverage(self, coverage: RuleCoverage) -> None:
+        """Add a rule coverage entry to the result.
+
+        If the appended coverage blocks completeness (an unevaluated
+        required rule), this fails closed: ``overall_valid`` is set to
+        False, and if ``profile_status`` is currently ``PASSED`` it is
+        downgraded to ``SKIPPED``. ``profile_valid`` is left untouched.
+
+        Args:
+            coverage: The rule coverage entry to record.
+        """
+        coverage_list = list(self.rule_coverage)
+        coverage_list.append(coverage)
+        self.rule_coverage = coverage_list
+
+        if coverage.blocks_completeness:
+            self.overall_valid = False
+            if self.profile_status is ProfileStatus.PASSED:
+                self.profile_status = ProfileStatus.SKIPPED
