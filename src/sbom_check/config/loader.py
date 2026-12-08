@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from sbom_check.config.models import SbomCheckConfig
+from sbom_check.profile.rules_spdx3 import SPDX3_PENDING_DECISION_RULES, SPDX3_RULES
 
 
 def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
@@ -30,13 +31,6 @@ def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
         keys are known. Legacy boolean-style keys that predate the rule
         registry are not reported, since they were never executed.
     """
-    # Imported here to avoid a module-level cycle: the rules package
-    # depends on the config models.
-    from sbom_check.profile.rules_spdx3 import (  # noqa: PLC0415  # pylint: disable=import-outside-toplevel,cyclic-import
-        SPDX3_PENDING_DECISION_RULES,
-        SPDX3_RULES,
-    )
-
     known = {rule.rule_id for rule in SPDX3_RULES}
     pending = set(SPDX3_PENDING_DECISION_RULES)
     configured = set(config.compliance_requirements.completeness_checks)
