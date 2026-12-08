@@ -420,6 +420,32 @@ def _resolve_license_reference(doc: Spdx3Document, value: Any) -> _LicenseRefere
     return _LicenseReference.WRONG_TYPE
 
 
+_DOCUMENT_VIEW_KEY = "spdx3_document"
+
+
+def _document_view(document: Any, context: RuleContext) -> Spdx3Document:
+    """Return the parsed view of ``document``, parsing it once per run.
+
+    The view is cached on ``context`` together with the document it was
+    built from, and reused only for that same document object. A parse
+    that raises is not cached, so every rule still reports its own failure.
+
+    Args:
+        document: The raw SPDX 3.0.1 JSON-LD document.
+        context: The rule context for this run.
+
+    Returns:
+        Spdx3Document: The parsed view.
+    """
+    cached = context.cache.get(_DOCUMENT_VIEW_KEY)
+    if cached is not None and cached[0] is document:
+        view: Spdx3Document = cached[1]
+        return view
+    view = Spdx3Document.from_dict(document)
+    context.cache[_DOCUMENT_VIEW_KEY] = (document, view)
+    return view
+
+
 def _as_str_list(value: Any) -> list[str]:
     """Coerce a raw property value into a list of strings.
 
@@ -484,17 +510,18 @@ class _PackageScalarFieldRule:
     _property: str
     _label: str
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate presence of this rule's scalar package property.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package missing a
             non-empty value for the configured property.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
             if _is_nonempty_str(pkg.get(self._property)):
@@ -553,11 +580,12 @@ class _PackageLicenseRelationshipRule:
     _relationship_type: str
     _label: str
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate each package's license relationship and its targets.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package lacking a
@@ -565,7 +593,7 @@ class _PackageLicenseRelationshipRule:
             one finding per target that does not resolve to an
             AnyLicenseInfo element.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
             path = pkg.element_path()

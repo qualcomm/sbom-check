@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from sbom_check.profile.rules_spdx3._common import (
     _CPE_IDENTIFIER_TYPES,
     _SPDX_3_0_1,
+    _document_view,
     _is_absolute_iri,
     _is_nonempty_str,
     _message,
@@ -48,18 +49,19 @@ class PackageIdentifierRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate package-identifier completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package whose
             ``spdxId`` is missing, empty, not an absolute IRI, or
             defined by more than one ``@graph`` entry.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         duplicates = doc.duplicate_ids()
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
@@ -162,17 +164,18 @@ class PackageSupplierRule:
     description = "suppliedBy must be stated and resolve to an agent element."
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate package-supplier completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package whose
             ``suppliedBy`` is absent, dangling, or non-agent.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
             path = pkg.element_path()
@@ -270,18 +273,19 @@ class PackageCpeRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate conditional CPE completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per malformed CPE
             external identifier entry; packages with no CPE entry at
             all produce no findings.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
             path = pkg.element_path()
@@ -332,11 +336,12 @@ class PackageVerificationCodeRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate package-verification-code completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package whose
@@ -344,7 +349,7 @@ class PackageVerificationCodeRule:
             entry with a missing or empty ``hashValue``; packages with
             no such entry produce no finding.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for pkg in doc.packages():
             path = pkg.element_path()

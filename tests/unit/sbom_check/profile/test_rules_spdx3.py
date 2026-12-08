@@ -9,6 +9,7 @@ import itertools
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -1946,3 +1947,31 @@ class TestNestedCollections:
             ],
         )
         assert self._isolated(doc) == {PKG_ID, self.SECOND}
+
+
+class TestDocumentParsedOncePerRun:
+    """All rules in one run share a single parsed view of the document."""
+
+    def test_registry_run_parses_the_document_once(self) -> None:
+        """Running every rule builds the Spdx3Document view only once."""
+        registry = ProfileRuleRegistry()
+        register_spdx3_rules(registry)
+        real_from_dict = Spdx3Document.from_dict
+
+        with patch.object(
+            Spdx3Document, "from_dict", side_effect=real_from_dict
+        ) as from_dict:
+            messages, _ = registry.run(_copy(COMPLETE_DOC), _context())
+
+        assert messages == []
+        assert from_dict.call_count == 1
+
+    def test_view_is_not_reused_for_another_document(self) -> None:
+        """A context reused for a different document object parses it afresh."""
+        context = _context()
+        assert PackageNameRule().evaluate(_copy(COMPLETE_DOC), context) == []
+
+        incomplete = _copy(COMPLETE_DOC)
+        _element(incomplete, "software_Package").pop("name")
+
+        assert len(PackageNameRule().evaluate(incomplete, context)) == 1

@@ -14,7 +14,7 @@ fails closed instead of passing by omission.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from sbom_check.models import (
@@ -53,11 +53,16 @@ class ProfileRule(Protocol):
 
 @dataclass(frozen=True)
 class RuleContext:
-    """Execution context passed to every rule during evaluation."""
+    """Execution context passed to every rule during evaluation.
+
+    ``cache`` lets rules share work derived from the document, such as a
+    parsed view, within one run. Use one context per document.
+    """
 
     spec_version: str | None
     document_format: DocumentFormat
     config: SbomCheckConfig
+    cache: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 class ProfileRuleRegistry:

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from sbom_check.profile.rules_spdx3._common import (
     _SPDX_3_0_1,
+    _document_view,
     _is_absolute_iri,
     _is_license_list_version,
     _is_nonempty_str,
@@ -40,18 +41,19 @@ class DocumentNameRule:
     description = "SpdxDocument.name must be present and non-empty."
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate document-name completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A single finding if there is no
             ``SpdxDocument`` element or its ``name`` is missing/empty;
             otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return [
                 _message(
@@ -100,11 +102,12 @@ class DocumentIdentifierRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate document-identifier completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A finding if ``spdxId`` is
@@ -114,7 +117,7 @@ class DocumentIdentifierRule:
             duplicated) when there is no ``SpdxDocument`` element at
             all -- :class:`DocumentNameRule` reports that.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages = self._duplicate_id_messages(doc)
         if (spdx_doc := doc.spdx_document()) is not None:
             messages.extend(self._document_id_messages(spdx_doc, doc))
@@ -223,18 +226,19 @@ class CreationTimestampRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate creation-timestamp completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A finding naming a missing
             CreationInfo distinctly from a missing or malformed
             ``created`` value; otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         if (creation_info := doc.creation_info_for(spdx_doc)) is None:
@@ -313,11 +317,12 @@ class CreatorsRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate creators completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A finding for an empty/absent
@@ -325,7 +330,7 @@ class CreatorsRule:
             dangling IRI, resolves to or is an inline node of a non-agent
             type, or is neither an IRI nor a node; otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         if (creation_info := doc.creation_info_for(spdx_doc)) is None:
@@ -442,17 +447,18 @@ class SpecVersionRule:
     description = "The document's CreationInfo.specVersion must be '3.0.1'."
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate spec-version completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A finding if ``specVersion`` is not
             exactly ``3.0.1``; otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         if (creation_info := doc.creation_info_for(spdx_doc)) is None:
@@ -519,18 +525,19 @@ class DataLicenseRule:
         ),
     }
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate data-license completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A finding if ``dataLicense`` is
             missing/empty, malformed, dangling, or names a non-license
             element; otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         path = spdx_doc.element_path()
@@ -583,11 +590,12 @@ class LicenseListVersionRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate license-list-version completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per LicenseExpression
@@ -595,7 +603,7 @@ class LicenseListVersionRule:
             present but empty or not semver-shaped; elements that omit
             the property produce no finding.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
         for expression in doc.elements_of_type("simplelicensing_LicenseExpression"):
             if (value := expression.get("simplelicensing_licenseListVersion")) is None:

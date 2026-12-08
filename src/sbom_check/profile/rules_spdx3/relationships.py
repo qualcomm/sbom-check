@@ -12,6 +12,7 @@ from sbom_check.profile.rules_spdx3._common import (
     _MULTI_PACKAGE_THRESHOLD,
     _SPDX_3_0_1,
     _as_str_list,
+    _document_view,
     _message,
 )
 from sbom_check.profile.spdx3_model import (
@@ -23,7 +24,7 @@ from sbom_check.profile.spdx3_model import (
 if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
     from sbom_check.profile.registry import RuleContext
-    from sbom_check.profile.spdx3_model import Spdx3Relationship
+    from sbom_check.profile.spdx3_model import Spdx3Element, Spdx3Relationship
 
 
 class DocumentDescribesRule:
@@ -37,11 +38,12 @@ class DocumentDescribesRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate document-describes completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: An empty list if at least one
@@ -50,7 +52,7 @@ class DocumentDescribesRule:
             finding, worded differently for "nothing is declared" and
             "something is declared but none of it resolves".
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         targets = [
@@ -135,11 +137,12 @@ class NoIsolatedElementsRule:
     _CHECKED_TYPES = (*PACKAGE_TYPES, "software_File", "software_Snippet")
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate graph reachability from the SpdxDocument.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: One finding per package, file or
@@ -150,10 +153,44 @@ class NoIsolatedElementsRule:
             ``Bundle``); otherwise an empty list. A collection's
             ``element`` membership list is not followed.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
 
+        reachable = self._reachable_ids(doc, spdx_doc)
+
+        messages: list[ValidationMessage] = []
+        for element in doc.elements_of_type(*self._CHECKED_TYPES):
+            if element.element_id is not None and element.element_id in reachable:
+                continue
+            path = element.element_path()
+            messages.append(
+                _message(
+                    rule_id=self.rule_id,
+                    message=f"Element {path} is not reachable from the SpdxDocument.",
+                    field_path=path,
+                    remediation=(
+                        "List this element under rootElement, or link it "
+                        "into the document via a chain of Relationship "
+                        "elements starting from the SpdxDocument."
+                    ),
+                    section_reference="Relationships",
+                )
+            )
+        return messages
+
+    @staticmethod
+    def _reachable_ids(doc: Spdx3Document, spdx_doc: Spdx3Element) -> set[str]:
+        """Collect the ids reachable from the SpdxDocument.
+
+        Args:
+            doc: The document adapter.
+            spdx_doc: The SpdxDocument element the walk starts from.
+
+        Returns:
+            set[str]: Ids reached through rootElement, outgoing
+            relationships, and the rootElement of reachable collections.
+        """
         reachable: set[str] = set()
         queue: list[str] = []
 
@@ -179,26 +216,7 @@ class NoIsolatedElementsRule:
             if collection is not None and collection.is_type(*COLLECTION_TYPES):
                 for root in _as_str_list(collection.get("rootElement")):
                     visit(doc.canonical_id(root))
-
-        messages: list[ValidationMessage] = []
-        for element in doc.elements_of_type(*self._CHECKED_TYPES):
-            if element.element_id is not None and element.element_id in reachable:
-                continue
-            path = element.element_path()
-            messages.append(
-                _message(
-                    rule_id=self.rule_id,
-                    message=f"Element {path} is not reachable from the SpdxDocument.",
-                    field_path=path,
-                    remediation=(
-                        "List this element under rootElement, or link it "
-                        "into the document via a chain of Relationship "
-                        "elements starting from the SpdxDocument."
-                    ),
-                    section_reference="Relationships",
-                )
-            )
-        return messages
+        return reachable
 
 
 class DependencyRelationshipsRule:
@@ -226,11 +244,12 @@ class DependencyRelationshipsRule:
     )
     spdx_versions = _SPDX_3_0_1
 
-    def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
+    def evaluate(self, document: Any, context: RuleContext) -> list[ValidationMessage]:
         """Evaluate dependency-relationship completeness.
 
         Args:
             document: The raw SPDX 3.0.1 JSON-LD document.
+            context: The rule context; caches the parsed document view.
 
         Returns:
             list[ValidationMessage]: A single document-level finding if
@@ -238,7 +257,7 @@ class DependencyRelationshipsRule:
             relationship links one package to a different package;
             otherwise an empty list.
         """
-        doc = Spdx3Document.from_dict(document)
+        doc = _document_view(document, context)
         packages = doc.packages()
         if len(packages) < _MULTI_PACKAGE_THRESHOLD:
             return []
