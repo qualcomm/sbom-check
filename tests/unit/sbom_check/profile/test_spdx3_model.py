@@ -387,14 +387,15 @@ def test_robustness_none_document() -> None:
     assert doc.elements == ()
 
 
-def test_agents_includes_organization_person_and_tool() -> None:
+def test_agents_are_agent_and_its_subclasses_but_not_tool() -> None:
     doc = Spdx3Document.from_dict(
         {
             "@graph": [
                 {"type": "Agent", "spdxId": "a1"},
                 {"type": "Organization", "spdxId": "a2"},
                 {"type": "Person", "spdxId": "a3"},
-                {"type": "Tool", "spdxId": "a4"},
+                {"type": "SoftwareAgent", "spdxId": "a4"},
+                {"type": "Tool", "spdxId": "t1"},
                 {"type": "software_Package", "spdxId": "p1"},
             ]
         }
@@ -402,6 +403,50 @@ def test_agents_includes_organization_person_and_tool() -> None:
 
     agent_ids = {agent.element_id for agent in doc.agents()}
     assert agent_ids == {"a1", "a2", "a3", "a4"}
+
+
+def test_packages_include_package_subclasses() -> None:
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                {"type": "software_Package", "spdxId": "p1"},
+                {"type": "ai_AIPackage", "spdxId": "p2"},
+                {
+                    "type": "https://spdx.org/rdf/3.0.1/terms/Dataset/DatasetPackage",
+                    "spdxId": "p3",
+                },
+                {"type": "software_File", "spdxId": "f1"},
+            ]
+        }
+    )
+
+    assert [package.element_id for package in doc.packages()] == ["p1", "p2", "p3"]
+
+
+def test_relationships_include_relationship_subclasses() -> None:
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                {"type": "Relationship", "spdxId": "r1", "from": "a", "to": ["b"]},
+                {
+                    "type": "LifecycleScopedRelationship",
+                    "spdxId": "r2",
+                    "from": "a",
+                    "to": ["b"],
+                },
+                {
+                    "type": "security_VexAffectedVulnAssessmentRelationship",
+                    "spdxId": "r3",
+                    "from": "a",
+                    "to": ["b"],
+                },
+                {"type": "Annotation", "spdxId": "n1", "from": "a", "to": ["b"]},
+            ]
+        }
+    )
+
+    assert [rel.element.element_id for rel in doc.relationships()] == ["r1", "r2", "r3"]
+    assert len(doc.relationships_from("a")) == 3
 
 
 def test_duplicate_ids_are_reported_and_do_not_resolve() -> None:

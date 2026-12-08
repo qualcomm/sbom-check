@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from sbom_check.profile.rules_spdx3._common import (
-    _AGENT_TYPES,
     _CPE_IDENTIFIER_TYPES,
     _SPDX_3_0_1,
     _is_absolute_iri,
@@ -18,7 +17,7 @@ from sbom_check.profile.rules_spdx3._common import (
     _PackageScalarFieldRule,
     _raw_element_id,
 )
-from sbom_check.profile.spdx3_model import Spdx3Document
+from sbom_check.profile.spdx3_model import AGENT_TYPES, Spdx3Document
 
 if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
@@ -156,7 +155,7 @@ class PackageSupplierRule:
     remediation: the property is absent ("states no supplier"); the
     property names an IRI that is not present in the document
     (dangling reference); or the reference resolves to an element that
-    is not an Agent/Organization/Person/Tool.
+    is not an Agent/Organization/Person/SoftwareAgent.
     """
 
     rule_id = "spdx3_completeness.package_supplier"
@@ -207,7 +206,7 @@ class PackageSupplierRule:
                 )
                 continue
             agent = doc.resolve_agent(pkg, "suppliedBy")
-            if agent is None or not agent.is_type(*_AGENT_TYPES):
+            if agent is None or not agent.is_type(*AGENT_TYPES):
                 messages.append(
                     _message(
                         rule_id=self.rule_id,
@@ -218,7 +217,7 @@ class PackageSupplierRule:
                         field_path=path,
                         remediation=(
                             "Point suppliedBy at an Agent, Organization, "
-                            "Person, or Tool element."
+                            "Person, or SoftwareAgent element."
                         ),
                         section_reference="Supplier & originator",
                         found_value=value,

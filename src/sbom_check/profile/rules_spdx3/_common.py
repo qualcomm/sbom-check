@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from sbom_check.profile.spdx3_model import Spdx3Element
 
 _SPDX_3_0_1: tuple[str, ...] = ("3.0.1",)
-_AGENT_TYPES = ("Agent", "Organization", "Person", "Tool")
 _CPE_IDENTIFIER_TYPES = ("cpe23", "cpe22")
 # UTC only ("Z"), with optional fractional seconds of any precision. The
 # pattern fixes the shape; _is_valid_timestamp then checks the values are a

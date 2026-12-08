@@ -28,7 +28,35 @@ _SPDX_CONTEXT_PREFIXES: dict[str, str] = {"spdx": _SPDX_IRI_PREFIX}
 _PREFIX_IRI_ENDINGS = (":", "/", "?", "#", "[", "]", "@")
 _BLANK_NODE_PREFIX = "_"
 
-_AGENT_TYPES = ("Agent", "Organization", "Person", "Tool")
+# SPDX 3.0.1 class hierarchy (spdx-model.ttl rdfs:subClassOf), as short
+# names. The adapter matches each class together with all of its
+# subclasses, so rules that ask for a package, an agent or a relationship
+# also see the specialised forms.
+#: ``Agent`` and its subclasses. ``Tool`` is an ``Element``, not an ``Agent``.
+AGENT_TYPES: tuple[str, ...] = ("Agent", "Organization", "Person", "SoftwareAgent")
+#: ``software_Package`` and its subclasses.
+PACKAGE_TYPES: tuple[str, ...] = (
+    "software_Package",
+    "ai_AIPackage",
+    "dataset_DatasetPackage",
+)
+#: ``Relationship`` and its subclasses.
+RELATIONSHIP_TYPES: tuple[str, ...] = (
+    "Relationship",
+    "LifecycleScopedRelationship",
+    "security_VulnAssessmentRelationship",
+    "security_CvssV2VulnAssessmentRelationship",
+    "security_CvssV3VulnAssessmentRelationship",
+    "security_CvssV4VulnAssessmentRelationship",
+    "security_EpssVulnAssessmentRelationship",
+    "security_ExploitCatalogVulnAssessmentRelationship",
+    "security_SsvcVulnAssessmentRelationship",
+    "security_VexVulnAssessmentRelationship",
+    "security_VexAffectedVulnAssessmentRelationship",
+    "security_VexFixedVulnAssessmentRelationship",
+    "security_VexNotAffectedVulnAssessmentRelationship",
+    "security_VexUnderInvestigationVulnAssessmentRelationship",
+)
 _MIN_NAMESPACED_PARTS = 2
 
 
@@ -477,7 +505,7 @@ class Spdx3Document:
         relationships = tuple(
             _build_relationship(element, prefixes)
             for element in elements
-            if element.is_type("Relationship")
+            if element.is_type(*RELATIONSHIP_TYPES)
         )
 
         by_from: dict[str, list[Spdx3Relationship]] = {}
@@ -567,15 +595,17 @@ class Spdx3Document:
         return self._by_id.get(self.canonical_id(element_id))
 
     def packages(self) -> list[Spdx3Element]:
-        """List all ``software_Package`` elements.
+        """List all package elements.
 
         Args:
             None.
 
         Returns:
-            list[Spdx3Element]: All package elements, in document order.
+            list[Spdx3Element]: All ``software_Package`` elements and
+            elements of its subclasses (``ai_AIPackage``,
+            ``dataset_DatasetPackage``), in document order.
         """
-        return self.elements_of_type("software_Package")
+        return self.elements_of_type(*PACKAGE_TYPES)
 
     def files(self) -> list[Spdx3Element]:
         """List all ``software_File`` elements.
@@ -654,9 +684,9 @@ class Spdx3Document:
 
         Returns:
             list[Spdx3Element]: All ``Agent``, ``Organization``,
-            ``Person``, and ``Tool`` elements, in document order.
+            ``Person``, and ``SoftwareAgent`` elements, in document order.
         """
-        return self.elements_of_type(*_AGENT_TYPES)
+        return self.elements_of_type(*AGENT_TYPES)
 
     def relationships(self) -> list[Spdx3Relationship]:
         """List all ``Relationship`` elements as typed views.

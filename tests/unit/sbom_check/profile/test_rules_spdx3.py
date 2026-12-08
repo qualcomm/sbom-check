@@ -1598,3 +1598,176 @@ class TestCpeTypeSpellings:
         messages = PackageCpeRule().evaluate(doc, _context())
         assert len(messages) == 1
         assert identifier_type.rsplit("/", 1)[-1] in messages[0].message
+
+
+LIFECYCLE_SCOPED_DOC = _load_fixture("lifecycle-scoped-relationships.spdx.json")
+SUBCLASSES_DOC = _load_fixture("package-and-agent-subclasses.spdx.json")
+
+
+class TestRelationshipSubclasses:
+    """Relationship subclasses are relationships for every rule."""
+
+    @pytest.mark.parametrize(
+        "rule", SPDX3_RULES, ids=[rule.rule_id for rule in SPDX3_RULES]
+    )
+    def test_lifecycle_scoped_fixture_has_no_findings(self, rule: Any) -> None:
+        """Describes, license and package links made with
+        LifecycleScopedRelationship satisfy every rule."""
+        assert rule.evaluate(LIFECYCLE_SCOPED_DOC, _context()) == []
+
+    def test_fixture_depends_on_its_lifecycle_scoped_relationships(self) -> None:
+        """Without those relationships the same rules fire, so the fixture
+        exercises them."""
+        doc = _copy(LIFECYCLE_SCOPED_DOC)
+        doc["@graph"] = [
+            e for e in doc["@graph"] if e.get("type") != "LifecycleScopedRelationship"
+        ]
+        failing = {
+            rule.rule_id for rule in SPDX3_RULES if rule.evaluate(doc, _context())
+        }
+        assert failing == {
+            "spdx3_completeness.document_describes",
+            "spdx3_completeness.license_concluded",
+            "spdx3_completeness.license_declared",
+            "spdx3_completeness.no_isolated_elements",
+        }
+
+    @pytest.mark.parametrize(
+        "rel_type",
+        [
+            "LifecycleScopedRelationship",
+            "spdx:Core/LifecycleScopedRelationship",
+            f"{SPDX_TERMS}Core/LifecycleScopedRelationship",
+        ],
+    )
+    def test_lifecycle_scoped_dependency_links_packages(self, rel_type: str) -> None:
+        """A dependsOn LifecycleScopedRelationship links two packages, in any
+        type spelling."""
+        second = "https://qualcomm.example/spdx/pkg/second"
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"].append(_second_package(doc, second, "second"))
+        rel = _relationship("dependsOn", PKG_ID, [second])
+        rel["type"] = rel_type
+        doc["@graph"].append(rel)
+
+        assert DependencyRelationshipsRule().evaluate(doc, _context()) == []
+        assert NoIsolatedElementsRule().evaluate(doc, _context()) == []
+
+    def test_vulnerability_assessment_edge_counts_for_reachability(self) -> None:
+        """A security_*VulnAssessmentRelationship is a Relationship edge."""
+        second = "https://qualcomm.example/spdx/pkg/second"
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"].append(_second_package(doc, second, "second"))
+        rel = _relationship("affects", PKG_ID, [second])
+        rel["type"] = "security_VexAffectedVulnAssessmentRelationship"
+        doc["@graph"].append(rel)
+
+        assert NoIsolatedElementsRule().evaluate(doc, _context()) == []
+        # "affects" is not a dependency, so it does not link the packages.
+        assert len(DependencyRelationshipsRule().evaluate(doc, _context())) == 1
+
+    def test_non_spdx_type_is_not_a_relationship(self) -> None:
+        """A type outside the SPDX Relationship hierarchy is not an edge."""
+        doc = _copy(COMPLETE_DOC)
+        concluded = next(
+            e
+            for e in doc["@graph"]
+            if e.get("relationshipType") == "hasConcludedLicense"
+        )
+        concluded["type"] = "https://example.test/terms/LifecycleScopedRelationship"
+
+        messages = LicenseConcludedRule().evaluate(doc, _context())
+        assert [m.field_path for m in messages] == [PKG_ID]
+
+
+class TestAgentSubclasses:
+    """Agent means Agent, Organization, Person or SoftwareAgent; not Tool."""
+
+    @pytest.mark.parametrize(
+        "rule", SPDX3_RULES, ids=[rule.rule_id for rule in SPDX3_RULES]
+    )
+    def test_subclasses_fixture_has_no_findings(self, rule: Any) -> None:
+        """A SoftwareAgent creator and package subclasses satisfy every rule."""
+        assert rule.evaluate(SUBCLASSES_DOC, _context()) == []
+
+    def _with_agent_type(self, agent_type: str) -> dict[str, Any]:
+        doc = _copy(COMPLETE_DOC)
+        next(e for e in doc["@graph"] if e.get("spdxId") == AGENT_ID)["type"] = (
+            agent_type
+        )
+        return doc
+
+    @pytest.mark.parametrize(
+        "agent_type", ["Agent", "Organization", "Person", "SoftwareAgent"]
+    )
+    def test_agent_types_satisfy_supplier_and_creators(self, agent_type: str) -> None:
+        """Every Agent class is accepted for suppliedBy and createdBy."""
+        doc = self._with_agent_type(agent_type)
+        assert PackageSupplierRule().evaluate(doc, _context()) == []
+        assert CreatorsRule().evaluate(doc, _context()) == []
+
+    def test_tool_is_not_an_agent(self) -> None:
+        """A Tool is an Element, not an Agent, so both references are wrong-type."""
+        doc = self._with_agent_type("Tool")
+
+        [supplier] = PackageSupplierRule().evaluate(doc, _context())
+        [creator] = CreatorsRule().evaluate(doc, _context())
+        assert supplier.message == (
+            f"Package {PKG_ID} supplier reference does not identify an Agent."
+        )
+        assert creator.found_value == AGENT_ID
+        assert "SoftwareAgent" in creator.message
+        assert creator.remediation is not None
+        assert "createdUsing" in creator.remediation
+
+
+class TestPackageSubclasses:
+    """Package rules apply to ai_AIPackage and dataset_DatasetPackage too."""
+
+    @pytest.mark.parametrize("package_type", ["ai_AIPackage", "dataset_DatasetPackage"])
+    def test_package_rules_check_package_subclasses(self, package_type: str) -> None:
+        """A bare package of a subclass type gets the package findings."""
+        doc = _copy(COMPLETE_DOC)
+        bare = "https://qualcomm.example/spdx/pkg/bare"
+        doc["@graph"].append(
+            {
+                "type": package_type,
+                "spdxId": bare,
+                "name": "bare",
+                "creationInfo": "_:creationInfo",
+            }
+        )
+        failing = {
+            rule.rule_id
+            for rule in SPDX3_RULES
+            if any(m.field_path == bare for m in rule.evaluate(doc, _context()))
+        }
+        assert failing == {
+            "spdx3_completeness.package_version",
+            "spdx3_completeness.package_download_location",
+            "spdx3_completeness.package_homepage",
+            "spdx3_completeness.copyright_text",
+            "spdx3_completeness.package_supplier",
+            "spdx3_completeness.license_concluded",
+            "spdx3_completeness.license_declared",
+            "spdx3_completeness.no_isolated_elements",
+        }
+
+    def test_subclass_package_counts_for_dependency_rule(self) -> None:
+        """Two packages, one of them an ai_AIPackage, need a dependency link."""
+        doc = _copy(SUBCLASSES_DOC)
+        doc["@graph"] = [
+            e for e in doc["@graph"] if e.get("relationshipType") != "dependsOn"
+        ]
+        assert len(DependencyRelationshipsRule().evaluate(doc, _context())) == 1
+
+    def test_duplicate_subclass_package_id_is_a_package_finding(self) -> None:
+        """A duplicated ai_AIPackage id is reported by package_identifier only."""
+        doc = _copy(SUBCLASSES_DOC)
+        model = next(e for e in doc["@graph"] if e.get("type") == "ai_AIPackage")
+        doc["@graph"].append(_copy(model))
+
+        package_messages = PackageIdentifierRule().evaluate(doc, _context())
+        assert len(package_messages) == 2
+        assert {m.found_value for m in package_messages} == {model["spdxId"]}
+        assert DocumentIdentifierRule().evaluate(doc, _context()) == []

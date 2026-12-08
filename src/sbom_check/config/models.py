@@ -315,11 +315,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
             severity=error,
             description=(
                 "The SBOM document must identify at least one creator "
-                "(organization, person, or tool) that produced it."
+                "(organization, person, or software agent) that produced it."
             ),
             remediation=(
-                "Make sure the tool or team that generated the SBOM is "
-                "recorded as a creator before you deliver it."
+                "Make sure the organization, person, or software agent that "
+                "generated the SBOM is recorded as a creator before you "
+                "deliver it."
             ),
         ),
         "spdx3_completeness.spec_version": _rule(

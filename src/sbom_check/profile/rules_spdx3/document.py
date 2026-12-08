@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from sbom_check.profile.rules_spdx3._common import (
-    _AGENT_TYPES,
     _SPDX_3_0_1,
     _as_str_list,
     _is_absolute_iri,
@@ -21,7 +20,7 @@ from sbom_check.profile.rules_spdx3._common import (
     _ReferenceProblem,
     _resolve_license_reference,
 )
-from sbom_check.profile.spdx3_model import Spdx3Document
+from sbom_check.profile.spdx3_model import AGENT_TYPES, PACKAGE_TYPES, Spdx3Document
 
 if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
@@ -128,7 +127,7 @@ class DocumentIdentifierRule:
         """
         messages: list[ValidationMessage] = []
         for element_id, definitions in doc.duplicate_ids().items():
-            if any(element.is_type("software_Package") for element in definitions):
+            if any(element.is_type(*PACKAGE_TYPES) for element in definitions):
                 continue
             indexes = ", ".join(f"@graph[{e.graph_index}]" for e in definitions)
             messages.append(
@@ -304,7 +303,7 @@ class CreatorsRule:
     rule_id = "spdx3_completeness.creators"
     description = (
         "The document's CreationInfo.createdBy must list at least one IRI "
-        "that resolves to an Agent/Organization/Person/Tool element."
+        "that resolves to an Agent/Organization/Person/SoftwareAgent element."
     )
     spdx_versions = _SPDX_3_0_1
 
@@ -334,7 +333,7 @@ class CreatorsRule:
                     field_path=path,
                     remediation=(
                         "Reference at least one Agent/Organization/Person/"
-                        "Tool element from CreationInfo.createdBy."
+                        "SoftwareAgent element from CreationInfo.createdBy."
                     ),
                     section_reference="Document metadata",
                 )
@@ -359,19 +358,20 @@ class CreatorsRule:
                         found_value=creator_id,
                     )
                 )
-            elif not agent.is_type(*_AGENT_TYPES):
+            elif not agent.is_type(*AGENT_TYPES):
                 messages.append(
                     _message(
                         rule_id=self.rule_id,
                         message=(
                             f"CreationInfo {path} createdBy reference "
                             f"{creator_id!r} does not identify an Agent/"
-                            "Organization/Person/Tool element."
+                            "Organization/Person/SoftwareAgent element."
                         ),
                         field_path=path,
                         remediation=(
                             "Point createdBy at an Agent, Organization, "
-                            "Person, or Tool element."
+                            "Person, or SoftwareAgent element. A Tool is not "
+                            "an Agent; list it under createdUsing instead."
                         ),
                         section_reference="Document metadata",
                         found_value=creator_id,

@@ -14,7 +14,7 @@ from sbom_check.profile.rules_spdx3._common import (
     _as_str_list,
     _message,
 )
-from sbom_check.profile.spdx3_model import Spdx3Document
+from sbom_check.profile.spdx3_model import PACKAGE_TYPES, Spdx3Document
 
 if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
@@ -123,7 +123,7 @@ class NoIsolatedElementsRule:
         "must be reachable from the SpdxDocument via rootElement or a "
         "Relationship chain."
     )
-    _CHECKED_TYPES = ("software_Package", "software_File", "software_Snippet")
+    _CHECKED_TYPES = (*PACKAGE_TYPES, "software_File", "software_Snippet")
     spdx_versions = _SPDX_3_0_1
 
     def evaluate(self, document: Any, _context: RuleContext) -> list[ValidationMessage]:
@@ -266,12 +266,12 @@ class DependencyRelationshipsRule:
         if relationship.relationship_type not in _DEPENDENCY_RELATIONSHIP_TYPES:
             return False
         source = doc.element_by_id(relationship.from_id)
-        if source is None or not source.is_type("software_Package"):
+        if source is None or not source.is_type(*PACKAGE_TYPES):
             return False
         for to_id in relationship.to_ids:
             if to_id == relationship.from_id:
                 continue
             target = doc.element_by_id(to_id)
-            if target is not None and target.is_type("software_Package"):
+            if target is not None and target.is_type(*PACKAGE_TYPES):
                 return True
         return False
