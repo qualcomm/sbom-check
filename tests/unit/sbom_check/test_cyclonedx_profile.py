@@ -347,9 +347,14 @@ def test_semantic_failures_are_hard_errors_even_with_relaxed_profile() -> None:
 
     assert not result.core_valid
     assert not result.overall_valid
-    assert result.messages[0].severity is ValidationSeverity.ERROR
-    assert result.messages[0].found_value == "ghost"
-    assert "bom-ref" in (result.messages[0].remediation or "")
+    (dangling,) = (
+        m
+        for m in result.messages
+        if m.rule_id == "cyclonedx_semantic.dangling_dependency_ref"
+    )
+    assert dangling.severity is ValidationSeverity.ERROR
+    assert dangling.found_value == "ghost"
+    assert "bom-ref" in (dangling.remediation or "")
 
 
 @pytest.mark.parametrize(
@@ -625,6 +630,52 @@ def test_severity_override_can_disable_or_escalate_checks() -> None:
 
     assert _rules(result) == ["cyclonedx_completeness.invalid_purl"]
     assert result.messages[0].severity is ValidationSeverity.ERROR
+
+
+def test_severities_from_yaml_accept_unquoted_off_and_any_case(
+    tmp_path: Path,
+) -> None:
+    override = tmp_path / "vendor.yaml"
+    override.write_text(
+        "metadata: {name: Vendor X, version: '1'}\n"
+        "cyclonedx_requirements:\n"
+        "  severities:\n"
+        "    invalid_purl: OFF\n"
+        "    no_components: off\n"
+        "    missing_dependency_graph: warning\n"
+        "    unrecognized_purl_type: Error\n"
+    )
+
+    config = ConfigLoader().load_with_profile("default", override)
+
+    cdx = config.cyclonedx_requirements
+    assert cdx is not None
+    assert {check: cdx.severity(check) for check in CYCLONEDX_CHECKS} == {
+        "missing_document_field": "ERROR",
+        "missing_component_field": "ERROR",
+        "no_components": "OFF",
+        "missing_dependency_graph": "WARNING",
+        "invalid_purl": "OFF",
+        "unrecognized_purl_type": "ERROR",
+        "below_minimum_spec_version": "ERROR",
+    }
+
+
+@pytest.mark.parametrize("severity", [True, "on", "FATAL", " ERROR", None, 0])
+def test_unknown_severity_value_is_rejected(severity: Any) -> None:
+    with pytest.raises(ValidationError, match=r"severities\.invalid_purl"):
+        CycloneDXRequirementsConfig(severities={"invalid_purl": severity})
+
+
+def test_default_document_fields_omit_fields_detection_requires() -> None:
+    # Detection rejects a document without bomFormat or specVersion, so
+    # listing them as profile requirements could never produce a finding.
+    assert CycloneDXRequirementsConfig().document_required_fields == [
+        "serialNumber",
+        "version",
+        "metadata.timestamp",
+        "metadata.tools",
+    ]
 
 
 def test_unknown_severity_key_is_rejected() -> None:

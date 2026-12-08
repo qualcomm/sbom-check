@@ -262,6 +262,11 @@ def _is_missing(value: Any) -> bool:
 
 
 def version_tuple(version: str) -> tuple[int, ...]:
+    """Return a dotted version such as ``"1.6"`` as a comparable tuple.
+
+    Malformed input, which detection and the config model already reject,
+    maps to ``(0,)`` and therefore sorts below every real version.
+    """
     try:
         return tuple(int(part) for part in version.split("."))
     except ValueError:

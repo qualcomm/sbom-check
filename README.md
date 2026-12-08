@@ -169,9 +169,9 @@ The `default` and `qualcomm_cyclonedx` profiles apply the Qualcomm CycloneDX com
 ```yaml
 cyclonedx_requirements:
   minimum_spec_version: "1.3"
-  document_required_fields: [bomFormat, specVersion, serialNumber, version, metadata.timestamp, metadata.tools]
+  document_required_fields: [serialNumber, version, metadata.timestamp, metadata.tools]
   component_required_fields: [name, version, supplier.name, purl, bom-ref, type]
-  severities:                       # ERROR, WARNING, INFO or OFF
+  severities:                       # ERROR, WARNING, INFO or OFF (any case)
     missing_document_field: ERROR
     missing_component_field: ERROR
     no_components: ERROR            # "creator metadata only" SBOMs
@@ -188,10 +188,10 @@ Required fields apply to every component, including nested ones; `metadata.compo
 Pass a vendor file with `--config` on top of a profile. The override changes only the settings it lists; everything else, including the profile's SPDX requirements, is kept. Sections and mappings such as `severities` are merged key by key, and a list such as `component_required_fields` replaces the profile's list. Each `field_validation` entry is one rule, so an override entry replaces the profile's rule for that field as a whole. An override can add or replace entries in a mapping but cannot remove them; to disable a CycloneDX check, set its severity to `OFF`.
 
 ```yaml
-# vendor-x.yaml: Vendor X has no supplier data and still ships CycloneDX 1.2
+# vendor-x.yaml: Vendor X has no supplier data and still ships CycloneDX 1.2.
+# The profile minimum stays 1.3; reporting it as a WARNING lets 1.2 through.
 metadata: {name: "Vendor X", version: "1"}
 cyclonedx_requirements:
-  minimum_spec_version: "1.3"
   component_required_fields: [name, version, purl, bom-ref, type]
   severities: {below_minimum_spec_version: WARNING}
 ```
@@ -202,7 +202,7 @@ uv run sbom-check --profile qualcomm_cyclonedx --config vendor-x.yaml supplier-b
 
 Set `cyclonedx_requirements: null` in an override to turn the CycloneDX profile off.
 
-Example JSON result:
+Example JSON result for a document with no components (abridged: other fields and findings are omitted):
 
 ```json
 {

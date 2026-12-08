@@ -202,15 +202,15 @@ class CycloneDXRequirementsConfig(BaseModel):
 
     Field lists use dot notation relative to the document or component.
     ``severities`` maps each check in ``CYCLONEDX_CHECKS`` to a severity, or
-    to ``"OFF"`` to disable it. Overrides only need to list the checks they
-    change; unlisted checks keep the profile default.
+    to ``"OFF"`` to disable it. Severities are case-insensitive, and
+    ``false`` (what YAML makes of an unquoted ``OFF``) means ``"OFF"``.
+    Overrides only need to list the checks they change; unlisted checks keep
+    the profile default.
     """
 
     minimum_spec_version: str = "1.3"
     document_required_fields: list[str] = Field(
         default_factory=lambda: [
-            "bomFormat",
-            "specVersion",
             "serialNumber",
             "version",
             "metadata.timestamp",
@@ -241,6 +241,21 @@ class CycloneDXRequirementsConfig(BaseModel):
             )
         return value
 
+    @field_validator("severities", mode="before")
+    @classmethod
+    def _normalize_severities(cls, value: Any) -> Any:
+        # YAML 1.1 reads an unquoted OFF (or off, no, false) as false.
+        if not isinstance(value, dict):
+            return value
+        return {
+            check: "OFF"
+            if severity is False
+            else severity.upper()
+            if isinstance(severity, str)
+            else severity
+            for check, severity in value.items()
+        }
+
     @field_validator("severities")
     @classmethod
     def _check_severity_keys(
@@ -255,8 +270,9 @@ class CycloneDXRequirementsConfig(BaseModel):
 
     def severity(self, check: str) -> CheckSeverity:
         """Return the configured severity for a check, or its default."""
-        configured = dict(self.severities)
-        return configured.get(check, _default_cyclonedx_severities()[check])
+        if check in self.severities:
+            return self.severities[check]
+        return _default_cyclonedx_severities()[check]
 
 
 class ReportingConfig(BaseModel):
@@ -316,7 +332,10 @@ class SbomCheckConfig(BaseModel):
             metadata=ConfigMetadata(
                 name="Default SBOM Requirements",
                 version="1.0",
-                description="Comprehensive SBOM validation with enterprise requirements",
+                description=(
+                    "Comprehensive SBOM validation with enterprise requirements "
+                    "for SPDX 2.3 and the Qualcomm CycloneDX completeness profile"
+                ),
                 reference_url="https://spdx.github.io/spdx-spec/v2.3/",
             ),
             cyclonedx_requirements=CycloneDXRequirementsConfig(),
