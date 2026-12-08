@@ -297,7 +297,7 @@ class CreationTimestampRule:
                     field_path=path,
                     remediation=(
                         "Format CreationInfo.created as "
-                        "YYYY-MM-DDTHH:MM:SS[.ffffff]Z (UTC only)."
+                        "YYYY-MM-DDTHH:MM:SSZ (UTC, whole seconds)."
                     ),
                     section_reference="Document metadata",
                     found_value=created,

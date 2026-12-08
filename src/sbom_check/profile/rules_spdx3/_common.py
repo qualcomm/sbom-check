@@ -24,13 +24,14 @@ if TYPE_CHECKING:
 
 _SPDX_3_0_1: tuple[str, ...] = ("3.0.1",)
 _CPE_IDENTIFIER_TYPES = ("cpe23", "cpe22")
-# UTC only ("Z"), with optional fractional seconds of any precision. The
+# UTC only ("Z") and whole seconds, as the SPDX 3.0.1 DateTime pattern
+# (^\d\d\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$) requires. The
 # pattern fixes the shape; _is_valid_timestamp then checks the values are a
 # real calendar date and time of day. ASCII-only so that non-ASCII digits,
 # which ``\d`` would otherwise accept, are rejected.
 _TIMESTAMP_PATTERN = re.compile(
     r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})"
-    r"(?:\.[0-9]+)?Z",
+    r"Z",
     re.ASCII,
 )
 _DEPENDENCY_RELATIONSHIP_TYPES = ("contains", "dependsOn")
@@ -295,8 +296,8 @@ def _is_absolute_iri(value: Any) -> bool:
 def _is_valid_timestamp(value: Any) -> bool:
     """Check whether a raw value is a valid UTC ``created`` timestamp.
 
-    The accepted shape is ``YYYY-MM-DDTHH:MM:SS[.fraction]Z``: UTC only,
-    with optional fractional seconds of any precision. Beyond the shape,
+    The accepted shape is ``YYYY-MM-DDTHH:MM:SSZ``: UTC only, whole
+    seconds, as the SPDX 3.0.1 ``DateTime`` pattern requires. Beyond the shape,
     the date must exist on the calendar (leap days included) and the
     time of day must be in range. Leap seconds (``:60``) are rejected.
 

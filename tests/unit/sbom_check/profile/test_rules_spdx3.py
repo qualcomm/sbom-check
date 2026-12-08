@@ -1189,12 +1189,15 @@ class TestTimestampValues:
             "2026-01-15T00:00:00",
             "2026-01-15T00:00:00+00:00",
             "2026-01-15T00:00:00.Z",
+            "2026-12-31T23:59:59.999999Z",
+            "2026-06-01T08:30:00.1Z",
+            "2026-06-01T08:30:00.123456789Z",
             "2026-01-15 00:00:00Z",
             "2026-01-15T00:00:00Z\n",
         ],
     )
     def test_invalid_timestamps_fail(self, value: str) -> None:
-        """Out-of-range fields, impossible dates and non-Z forms fail."""
+        """Out-of-range fields, impossible dates, fractions and non-Z forms fail."""
         assert _is_valid_timestamp(value) is False
 
     @pytest.mark.parametrize(
@@ -1203,13 +1206,10 @@ class TestTimestampValues:
             "2026-01-15T00:00:00Z",
             "2024-02-29T12:00:00Z",
             "2000-02-29T23:59:59Z",
-            "2026-12-31T23:59:59.999999Z",
-            "2026-06-01T08:30:00.1Z",
-            "2026-06-01T08:30:00.123456789Z",
         ],
     )
     def test_valid_timestamps_pass(self, value: str) -> None:
-        """Valid instants, leap days and any fractional precision pass."""
+        """Valid whole-second instants and leap days pass."""
         assert _is_valid_timestamp(value) is True
 
     def test_rule_reports_impossible_timestamp(self) -> None:
