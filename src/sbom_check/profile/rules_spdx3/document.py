@@ -481,13 +481,17 @@ class DataLicenseRule:
     SPDX 3.0.1 makes ``dataLicense`` optional (``sh:maxCount 1``, no
     ``minCount``) and IRI-valued, with range
     ``SimpleLicensing/AnyLicenseInfo``, rather than the literal string
-    ``CC0-1.0`` used in 2.3. The Qualcomm profile requires it anyway, and
-    requires the reference to resolve: to an AnyLicenseInfo element in
-    the ``@graph``, an inline AnyLicenseInfo object, an SPDX License List
-    IRI (``https://spdx.org/licenses/<id>``), or one of the model's
-    ``NoneLicense``/``NoAssertionLicense`` individuals. Missing,
+    ``CC0-1.0`` used in 2.3. The Qualcomm profile requires the property to
+    be present, and requires the reference to resolve: to an AnyLicenseInfo
+    element in the ``@graph``, an inline AnyLicenseInfo object, an SPDX
+    License List IRI (``https://spdx.org/licenses/<id>``), or one of the
+    model's ``NoneLicense``/``NoAssertionLicense`` individuals. Missing,
     malformed (not a reference), dangling, and wrong-type values are
     reported with distinct messages.
+
+    Unlike the SPDX 2.3 rule, it does not require the license to be
+    ``CC0-1.0``: any resolving license, ``NoAssertionLicense`` included,
+    passes. Whether it should is matrix Open Question 8.
     """
 
     rule_id = "spdx3_completeness.data_license"

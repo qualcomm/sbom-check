@@ -859,6 +859,19 @@ class TestDataLicenseRule:
         doc = self._with_data_license(LICENSE_ID)
         assert DataLicenseRule().evaluate(doc, _context()) == []
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            LICENSE_ID,
+            "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense",
+        ],
+        ids=["apache-expression", "no-assertion"],
+    )
+    def test_value_need_not_be_cc0(self, value: str) -> None:
+        """Any resolving license passes; CC0-1.0 is not required (Open Question 8)."""
+        doc = self._with_data_license(value)
+        assert DataLicenseRule().evaluate(doc, _context()) == []
+
     def test_spdx_license_list_iri_passes(self) -> None:
         """An SPDX License List IRI such as https://spdx.org/licenses/CC0-1.0 passes."""
         doc = self._with_data_license("https://spdx.org/licenses/CC0-1.0")
