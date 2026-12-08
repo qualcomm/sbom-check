@@ -422,29 +422,40 @@ class SbomCheckConfig(BaseModel):
         )
 
     def merge_with(self, other: SbomCheckConfig) -> SbomCheckConfig:
-        """Merge this configuration with another, with other taking precedence."""
-        # This is a simplified merge - in practice, you'd want more sophisticated merging
+        """Merge this configuration with another, with other taking precedence.
+
+        Only the settings ``other`` actually sets are applied; everything else
+        keeps this configuration's value. Settings sections merge key by key
+        and lists replace the base list. Each ``field_validation`` entry is one
+        rule, so an overriding entry replaces the base rule for that field as a
+        whole instead of being merged into it.
+        """
         merged_dict = self.model_dump()
-        # Only fields the override actually set take precedence. Dumping the
-        # override's defaults too would let a partial vendor file silently
-        # erase every list the base profile defines.
+        # Dumping the override's defaults too would let a partial vendor file
+        # silently erase every list the base profile defines.
         other_dict = other.model_dump(exclude_unset=True)
 
-        # Simple recursive merge
         def merge_dicts(
             base: dict[str, Any], override: dict[str, Any]
         ) -> dict[str, Any]:
             result = base.copy()
             for key, value in override.items():
-                if (
+                if not (
                     key in result
                     and isinstance(result[key], dict)
                     and isinstance(value, dict)
                 ):
-                    result[key] = merge_dicts(result[key], value)
-                else:
                     result[key] = value
+                elif key in _RULE_MAPS:
+                    result[key] = {**result[key], **value}
+                else:
+                    result[key] = merge_dicts(result[key], value)
             return result
 
         merged = merge_dicts(merged_dict, other_dict)
         return SbomCheckConfig.model_validate(merged)
+
+
+# Mappings whose values are whole rules: merge_with() replaces each entry
+# rather than merging it field by field.
+_RULE_MAPS = frozenset({"field_validation"})

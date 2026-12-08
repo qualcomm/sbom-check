@@ -184,7 +184,7 @@ Required fields apply to every component, including nested ones; `metadata.compo
 
 #### Vendor overrides
 
-Pass a vendor file with `--config` on top of a profile. The override changes only the settings it lists; everything else, including the profile's SPDX requirements, is kept. `severities` is merged check by check. A list such as `component_required_fields` replaces the profile's list.
+Pass a vendor file with `--config` on top of a profile. The override changes only the settings it lists; everything else, including the profile's SPDX requirements, is kept. Sections and mappings such as `severities` are merged key by key, and a list such as `component_required_fields` replaces the profile's list. Each `field_validation` entry is one rule, so an override entry replaces the profile's rule for that field as a whole. An override can add or replace entries in a mapping but cannot remove them; to disable a CycloneDX check, set its severity to `OFF`.
 
 ```yaml
 # vendor-x.yaml: Vendor X has no supplier data and still ships CycloneDX 1.2
