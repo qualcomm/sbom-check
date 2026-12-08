@@ -14,7 +14,11 @@ from sbom_check.profile.rules_spdx3._common import (
     _as_str_list,
     _message,
 )
-from sbom_check.profile.spdx3_model import PACKAGE_TYPES, Spdx3Document
+from sbom_check.profile.spdx3_model import (
+    COLLECTION_TYPES,
+    PACKAGE_TYPES,
+    Spdx3Document,
+)
 
 if TYPE_CHECKING:
     from sbom_check.models import ValidationMessage
@@ -115,6 +119,11 @@ class NoIsolatedElementsRule:
     ``dataLicense`` and license-set ``member``, ``CreationInfo`` via
     ``creationInfo``, and ``SpdxDocument`` and ``Relationship`` elements
     are the root and the edges of the walk themselves.
+
+    A reachable collection reaches its own ``rootElement`` entries, so the
+    common ``SpdxDocument -> software_Sbom -> package`` layout is
+    connected. ``element`` lists are membership, not links, and are not
+    followed: the ``SpdxDocument`` usually lists every element there.
     """
 
     rule_id = "spdx3_completeness.no_isolated_elements"
@@ -135,31 +144,41 @@ class NoIsolatedElementsRule:
         Returns:
             list[ValidationMessage]: One finding per package, file or
             snippet element that is not reachable from the ``SpdxDocument``
-            through ``rootElement`` plus a breadth-first walk of
-            outgoing ``Relationship`` ``to`` edges; otherwise an empty
-            list.
+            through ``rootElement`` plus a walk of outgoing
+            ``Relationship`` ``to`` edges and of the ``rootElement`` of
+            every reachable collection (``software_Sbom``, ``Bom``,
+            ``Bundle``); otherwise an empty list. A collection's
+            ``element`` membership list is not followed.
         """
         doc = Spdx3Document.from_dict(document)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
 
-        reachable: set[str] = {
-            doc.canonical_id(root) for root in _as_str_list(spdx_doc.get("rootElement"))
-        }
-        queue: list[str] = list(reachable)
+        reachable: set[str] = set()
+        queue: list[str] = []
+
+        def visit(element_id: str) -> None:
+            if element_id not in reachable:
+                reachable.add(element_id)
+                queue.append(element_id)
+
+        for root in _as_str_list(spdx_doc.get("rootElement")):
+            visit(doc.canonical_id(root))
         for rel in doc.relationships_from(spdx_doc.element_id):
             for to_id in rel.to_ids:
-                if to_id not in reachable:
-                    reachable.add(to_id)
-                    queue.append(to_id)
+                visit(to_id)
 
         while queue:
             current = queue.pop()
             for rel in doc.relationships_from(current):
                 for to_id in rel.to_ids:
-                    if to_id not in reachable:
-                        reachable.add(to_id)
-                        queue.append(to_id)
+                    visit(to_id)
+            # A reachable collection, such as an software_Sbom listed as the
+            # document's rootElement, reaches its own root elements.
+            collection = doc.element_by_id(current)
+            if collection is not None and collection.is_type(*COLLECTION_TYPES):
+                for root in _as_str_list(collection.get("rootElement")):
+                    visit(doc.canonical_id(root))
 
         messages: list[ValidationMessage] = []
         for element in doc.elements_of_type(*self._CHECKED_TYPES):

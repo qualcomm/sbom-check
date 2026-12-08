@@ -40,6 +40,14 @@ PACKAGE_TYPES: tuple[str, ...] = (
     "ai_AIPackage",
     "dataset_DatasetPackage",
 )
+#: ``ElementCollection`` and its subclasses.
+COLLECTION_TYPES: tuple[str, ...] = (
+    "ElementCollection",
+    "Bundle",
+    "Bom",
+    "SpdxDocument",
+    "software_Sbom",
+)
 #: ``Relationship`` and its subclasses.
 RELATIONSHIP_TYPES: tuple[str, ...] = (
     "Relationship",

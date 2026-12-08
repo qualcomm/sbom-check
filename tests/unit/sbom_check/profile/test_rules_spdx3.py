@@ -1815,3 +1815,121 @@ class TestInlineCreators:
         assert len(messages) == len(expected)
         for message, fragment in zip(messages, expected, strict=True):
             assert fragment in message.message
+
+
+class TestNestedCollections:
+    """A reachable collection reaches its rootElement entries, not its members."""
+
+    SBOM = "https://qualcomm.example/spdx/sbom"
+    BOM = "https://qualcomm.example/spdx/bom"
+    SECOND = "https://qualcomm.example/spdx/pkg/second"
+
+    def _doc(
+        self,
+        document_roots: list[str],
+        collections: list[dict[str, Any]],
+        *extra: dict[str, Any],
+    ) -> dict[str, Any]:
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"] = [
+            e for e in doc["@graph"] if e.get("relationshipType") != "describes"
+        ]
+        _element(doc, "SpdxDocument")["rootElement"] = document_roots
+        doc["@graph"].append(_second_package(doc, self.SECOND, "second"))
+        for collection in collections:
+            doc["@graph"].append({"creationInfo": "_:creationInfo", **collection})
+        doc["@graph"].extend(extra)
+        return doc
+
+    def _isolated(self, doc: dict[str, Any]) -> set[str]:
+        return {
+            m.field_path for m in NoIsolatedElementsRule().evaluate(doc, _context())
+        }
+
+    @pytest.mark.parametrize("collection_type", ["software_Sbom", "Bom", "Bundle"])
+    def test_collection_root_elements_are_reachable(self, collection_type: str) -> None:
+        """SpdxDocument -> collection -> packages connects the packages."""
+        doc = self._doc(
+            [self.SBOM],
+            [
+                {
+                    "type": collection_type,
+                    "spdxId": self.SBOM,
+                    "rootElement": [PKG_ID, self.SECOND],
+                }
+            ],
+        )
+        assert self._isolated(doc) == set()
+
+    def test_collection_root_then_relationship_chain(self) -> None:
+        """Relationships are followed from a collection's root element."""
+        doc = self._doc(
+            [self.SBOM],
+            [{"type": "software_Sbom", "spdxId": self.SBOM, "rootElement": [PKG_ID]}],
+            _relationship("dependsOn", PKG_ID, [self.SECOND]),
+        )
+        assert self._isolated(doc) == set()
+
+    def test_collection_reached_by_describes_and_nested_bom(self) -> None:
+        """A collection reached by a relationship, nesting another, is followed."""
+        doc = self._doc(
+            [PKG_ID],
+            [
+                {
+                    "type": "software_Sbom",
+                    "spdxId": self.SBOM,
+                    "rootElement": [self.BOM],
+                },
+                {"type": "Bom", "spdxId": self.BOM, "rootElement": [self.SECOND]},
+            ],
+            _relationship("describes", DOC_ID, [self.SBOM]),
+        )
+        assert self._isolated(doc) == set()
+
+    def test_element_membership_is_not_a_link(self) -> None:
+        """Packages listed only in a collection's element list stay isolated."""
+        doc = self._doc(
+            [self.SBOM],
+            [
+                {
+                    "type": "software_Sbom",
+                    "spdxId": self.SBOM,
+                    "element": [PKG_ID, self.SECOND],
+                }
+            ],
+        )
+        assert self._isolated(doc) == {PKG_ID, self.SECOND}
+
+    def test_unreachable_collection_reaches_nothing(self) -> None:
+        """An orphan collection's root elements are not reachable through it."""
+        doc = self._doc(
+            [PKG_ID],
+            [
+                {
+                    "type": "software_Sbom",
+                    "spdxId": self.SBOM,
+                    "rootElement": [PKG_ID, self.SECOND],
+                }
+            ],
+        )
+        assert self._isolated(doc) == {self.SECOND}
+
+    def test_root_element_on_a_non_collection_is_ignored(self) -> None:
+        """Only collections reach their rootElement entries."""
+        doc = self._doc([PKG_ID], [])
+        _element(doc, "software_Package")["rootElement"] = [self.SECOND]
+        assert self._isolated(doc) == {self.SECOND}
+
+    def test_self_referencing_collection_terminates(self) -> None:
+        """A collection listing itself as a root element does not loop."""
+        doc = self._doc(
+            [self.SBOM],
+            [
+                {
+                    "type": "software_Sbom",
+                    "spdxId": self.SBOM,
+                    "rootElement": [self.SBOM, "https://example.test/absent"],
+                }
+            ],
+        )
+        assert self._isolated(doc) == {PKG_ID, self.SECOND}
