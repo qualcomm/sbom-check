@@ -111,7 +111,8 @@ class DocumentDescribesRule:
 class NoIsolatedElementsRule:
     """Every software artifact must be reachable from the ``SpdxDocument``.
 
-    The checked types are ``software_Package``, ``software_File`` and
+    The checked types are ``software_Package`` (with its subclasses
+    ``ai_AIPackage`` and ``dataset_DatasetPackage``), ``software_File`` and
     ``software_Snippet`` -- the SPDX 3.0.1 counterparts of the 2.3
     packages, files and snippets the 2.3 isolated-element requirement is
     about. Other element types are exempt on purpose, because SPDX 3.0.1
@@ -130,9 +131,10 @@ class NoIsolatedElementsRule:
 
     rule_id = "spdx3_completeness.no_isolated_elements"
     description = (
-        "Every software_Package, software_File and software_Snippet element "
-        "must be reachable from the SpdxDocument via rootElement or a "
-        "Relationship chain."
+        "Every package (software_Package or a subclass), software_File and "
+        "software_Snippet element must be reachable from the SpdxDocument via "
+        "rootElement, a Relationship chain, or the rootElement of a reachable "
+        "collection."
     )
     _CHECKED_TYPES = (*PACKAGE_TYPES, "software_File", "software_Snippet")
     spdx_versions = _SPDX_3_0_1

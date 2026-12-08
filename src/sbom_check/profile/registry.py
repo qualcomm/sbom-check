@@ -56,7 +56,9 @@ class RuleContext:
     """Execution context passed to every rule during evaluation.
 
     ``cache`` lets rules share work derived from the document, such as a
-    parsed view, within one run. Use one context per document.
+    parsed view, within one run. Use a new context for each document, and
+    do not modify a document between runs that share a context: the
+    cached view is keyed on the document object, not its contents.
     """
 
     spec_version: str | None

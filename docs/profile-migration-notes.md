@@ -105,6 +105,9 @@ A `completeness_checks` entry in your configuration changes only the fields
 it sets. Every other field keeps the value from the profile you start from:
 
 ```yaml
+metadata:
+  name: Custom
+  version: "1.0"
 compliance_requirements:
   completeness_checks:
     # Stays a WARNING scoped to 3.0.1, with the profile's description and
@@ -116,6 +119,14 @@ compliance_requirements:
 
 Rules you do not name are left as the profile defines them. The "Default"
 column above applies only to a rule id the profile does not list.
+
+This field-level merge applies to `completeness_checks` entries only. Every
+other section of a custom configuration file, such as
+`package_requirements` or `spdx_validation`, still replaces the profile's
+section with the file's values or the model defaults, as it did before this
+change. A file that should only adjust completeness rules therefore also
+changes those sections; copy them from `--generate-config` if you need the
+profile's values.
 
 ## Output changes
 
@@ -222,7 +233,12 @@ detection rejects any `@context` that is not a single SPDX 3.0.1 context URL str
 when `Spdx3Document` is used directly.
 
 A license reference of the form `https://spdx.org/licenses/<id>` resolves
-only if `<id>` is a license or exception id on the SPDX License List. The list
+only if `<id>` is a license or exception id on the SPDX License List.
+Accepting exception ids is a known gap: an exception is a `LicenseAddition`,
+not a license, but the bundled list does not mark which ids are exceptions.
+Core validation rejects every such IRI as a `dataLicense` or relationship
+target in any case, because it requires a typed license element in the
+document. The list
 is the one bundled with the `cyclonedx-python-lib` dependency
 (`cyclonedx/schema/_res/spdx.SNAPSHOT.schema.json`; the license list version
 is in its `$comment`, 3.28.0 for `cyclonedx-python-lib` 11.12.0). Validation
