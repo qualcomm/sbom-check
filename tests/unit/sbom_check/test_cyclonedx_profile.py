@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from pydantic import ValidationError
 
 from cyclone_validator import SemanticValidator
+from sbom_check.cli import main
 from sbom_check.config.loader import ConfigLoader
 from sbom_check.config.models import (
     CYCLONEDX_CHECKS,
@@ -257,6 +259,80 @@ def test_bom_ref_uniqueness_covers_only_the_boms_own_components() -> None:
     document["formulation"] = [{"components": [requests]}]
 
     assert _validate(document).messages == []
+
+
+def test_dangling_provides_ref_is_reported() -> None:
+    document = _complete()
+    document["dependencies"].append(
+        {"ref": "app", "provides": ["pkg:pypi/requests@2.32.0", "ghost-api"]}
+    )
+
+    result = SemanticValidator().validate(document, "1.6")
+
+    assert [(m.rule_id, m.field_path, m.found_value) for m in result.messages] == [
+        (
+            "cyclonedx_semantic.dangling_dependency_ref",
+            "$.dependencies[1].provides[1]",
+            "ghost-api",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("holders", "paths"),
+    [
+        (
+            {
+                "services": [
+                    {"bom-ref": "svc", "name": "a"},
+                    {"bom-ref": "svc", "name": "b"},
+                ]
+            },
+            "$.services[0], $.services[1]",
+        ),
+        (
+            {"services": [{"bom-ref": "pkg:pypi/requests@2.32.0", "name": "a"}]},
+            "$.components[0], $.services[0]",
+        ),
+        (
+            {
+                "services": [
+                    {
+                        "bom-ref": "svc",
+                        "name": "a",
+                        "services": [{"bom-ref": "svc", "name": "b"}],
+                    }
+                ]
+            },
+            "$.services[0], $.services[0].services[0]",
+        ),
+    ],
+)
+def test_duplicate_bom_refs_across_services_are_reported(
+    holders: dict[str, Any], paths: str
+) -> None:
+    document = _complete()
+    document.update(deepcopy(holders))
+
+    result = _validate(document)
+
+    assert not result.core_valid
+    assert _rules(result) == ["cyclonedx_semantic.duplicate_bom_ref"]
+    assert f"used by 2 entries ({paths})" in result.messages[0].message
+
+
+def test_provides_only_graph_is_reported_as_missing_dependency_graph() -> None:
+    # 'provides' records what a component implements (e.g. in a CBOM), not
+    # what it depends on, so it does not satisfy the dependency graph check.
+    document = _complete()
+    document["dependencies"] = [
+        {"ref": "app", "provides": ["pkg:pypi/requests@2.32.0"]}
+    ]
+
+    result = _validate(document)
+
+    assert result.core_valid
+    assert _rules(result) == ["cyclonedx_completeness.missing_dependency_graph"]
 
 
 def test_semantic_failures_are_hard_errors_even_with_relaxed_profile() -> None:
@@ -647,3 +723,24 @@ def test_severity_overrides_merge_per_check_across_layers(tmp_path: Path) -> Non
     assert cdx.severity("invalid_purl") == "ERROR"
     assert cdx.severity("no_components") == "WARNING"
     assert cdx.severity("missing_dependency_graph") == "ERROR"
+
+
+@pytest.mark.parametrize(("profile", "exit_code"), [("default", 1), ("basic_spdx", 0)])
+def test_cli_exit_code_for_cyclonedx_depends_on_profile(
+    profile: str, exit_code: int
+) -> None:
+    fixture = FIXTURES / "representative-scancode-1.3.json"
+
+    result = CliRunner().invoke(main, ["--profile", profile, str(fixture)])
+
+    assert result.exit_code == exit_code, result.output
+
+
+def test_qualcomm_cyclonedx_template_round_trips(tmp_path: Path) -> None:
+    loader = ConfigLoader()
+    template = tmp_path / "qualcomm_cyclonedx.yaml"
+    template.write_text(loader.generate_template("qualcomm_cyclonedx"))
+
+    loaded = loader.load_from_file(template)
+
+    assert loaded == loader.load_profile("qualcomm_cyclonedx")
