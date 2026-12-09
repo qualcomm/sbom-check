@@ -182,6 +182,23 @@ Example JSON result:
 - Document namespace validation
 - External references requirements (PURL, CPE)
 - Files analyzed business logic validation
+- SPDX license-expression validation on package `licenseConcluded`/`licenseDeclared`
+  (`validate_license_expressions`)
+
+> **Behavior change:** as of this release the default profile validates package
+> license expressions. Packages whose `licenseConcluded`/`licenseDeclared` contain
+> free text (e.g. `"BSD"`, `"Public Domain"`) instead of a valid SPDX license
+> expression now fail validation (ERROR, exit code `1`). A `LicenseRef-` is
+> accepted only when declared in `hasExtractedLicensingInfos` and its id uses
+> only letters, digits, `-` and `.`. License ids are
+> checked against the official SPDX license list, bundled in `src/sbom_check/data/`
+> as `licenses.json` and `exceptions.json` copied unchanged from the `json/`
+> directory of [spdx/license-list-data](https://github.com/spdx/license-list-data)
+> (the version is their `licenseListVersion` field; to update, copy both files
+> from a newer tag). Deprecated ids such as `GPL-2.0` give a WARNING. Use the
+> `basic_spdx` profile, or set `validate_license_expressions: false`, to opt out.
+> A custom `--config` file turns the check off unless it sets
+> `validate_license_expressions: true` explicitly.
 
 ## Configuration System
 
@@ -214,6 +231,10 @@ document_requirements:
       prohibit_fragment: true
 
 package_requirements:
+  # Validate that package licenseConcluded/licenseDeclared are valid SPDX
+  # license expressions (not free text). On by default in the default profile.
+  validate_license_expressions: true
+
   build_tools:
     require_build_tools: true
     examples: ["GCC", "Clang", "Maven", "CMake"]

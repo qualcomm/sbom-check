@@ -1387,10 +1387,12 @@ wheels = [
 name = "sbom-check"
 source = { editable = "." }
 dependencies = [
+    { name = "boolean-py" },
     { name = "click" },
     { name = "cyclonedx-python-lib", extra = ["json-validation"] },
     { name = "jinja2" },
     { name = "jsonschema" },
+    { name = "license-expression" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "rdflib" },
@@ -1419,10 +1421,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "boolean-py", specifier = ">=4.0,<6" },
     { name = "click", specifier = ">=8.2.1" },
     { name = "cyclonedx-python-lib", extras = ["json-validation"], specifier = ">=11.12,<12" },
     { name = "jinja2", specifier = ">=3.1.0" },
     { name = "jsonschema", specifier = ">=4.25.1" },
+    { name = "license-expression", specifier = ">=30.4,<31" },
     { name = "pydantic", specifier = ">=2.11.7" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "rdflib", specifier = ">=7.6.0" },
