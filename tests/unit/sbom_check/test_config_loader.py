@@ -592,7 +592,12 @@ def test_validate_config_file_rejects_unknown_completeness_rule(tmp_path):
     is_valid, errors = ConfigLoader().validate_config_file(config_path)
 
     assert is_valid is False
-    assert any("package_supplierr" in error for error in errors)
+    assert len(errors) == 1
+    assert errors[0].startswith(
+        "Unknown completeness rule 'spdx3_completeness.package_supplierr'; "
+        "check the rule ID for a typo. Every SPDX 3.0.1 document validated "
+        "with this configuration fails, with the rule reported as unsupported. "
+    )
 
 
 def test_validate_config_file_accepts_legacy_completeness_keys(tmp_path):

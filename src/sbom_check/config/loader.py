@@ -19,9 +19,10 @@ from sbom_check.profile.rules_spdx3 import SPDX3_PENDING_DECISION_RULES, SPDX3_R
 def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
     """Report completeness-check keys that match no registered rule.
 
-    A mistyped rule ID would otherwise be accepted and have no effect,
-    leaving an operator believing they had disabled or downgraded a rule
-    that in fact still runs at its default severity.
+    A mistyped rule ID does not disable or downgrade the rule it was meant
+    to name. When the configuration is used, the profile reports the
+    unknown ID as unsupported, which fails every SPDX 3.0.1 document, so
+    reporting it here lets an operator fix the typo before a run.
 
     Args:
         config: The loaded configuration to inspect.
@@ -40,7 +41,9 @@ def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
         if key.startswith("spdx3_completeness.")
     )
     return [
-        f"Unknown completeness rule '{key}'; it will have no effect. "
+        f"Unknown completeness rule '{key}'; check the rule ID for a typo. "
+        "Every SPDX 3.0.1 document validated with this configuration fails, "
+        "with the rule reported as unsupported. "
         f"Known SPDX 3.0.1 rules: {', '.join(sorted(known))}"
         for key in unknown
     ]
