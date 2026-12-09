@@ -62,6 +62,12 @@ class SbomCheckEngine:
         self._engines: dict[type[ValidatorEngine], ValidatorEngine] = {}
         self._engine_override: ValidatorEngine | None = None
 
+        # The registry holds only the rule set, never configuration: each
+        # run reads the engine's current config from its RuleContext, so
+        # one registry serves every document.
+        self._spdx3_registry = ProfileRuleRegistry()
+        register_spdx3_rules(self._spdx3_registry)
+
     def _get_engine(self, validator_class: type[ValidatorEngine]) -> ValidatorEngine:
         """Return the cached instance for a validator class."""
         if validator_class not in self._engines:
@@ -246,15 +252,12 @@ class SbomCheckEngine:
             and one coverage entry per registered rule, so a caller can
             tell a rule that passed from one that never ran.
         """
-        registry = ProfileRuleRegistry()
-        register_spdx3_rules(registry)
-
         context = RuleContext(
             spec_version=spec_version,
             document_format=DocumentFormat.SPDX3,
             config=self.config,
         )
-        messages, coverage = registry.run(sbom_data, context)
+        messages, coverage = self._spdx3_registry.run(sbom_data, context)
 
         result = SbomCheckResult(
             overall_valid=True,

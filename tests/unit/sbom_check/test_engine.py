@@ -14,6 +14,7 @@ from spdx3_validate.core import ValidationResult as CustomValidationResult
 
 from cyclone_validator.engine import CycloneDXValidationEngine
 from sbom_check.config.loader import ConfigLoader
+from sbom_check.config.models import SbomCheckConfig
 from sbom_check.detection import DetectedDocument
 from sbom_check.engine import SbomCheckEngine
 from sbom_check.models import (
@@ -23,7 +24,11 @@ from sbom_check.models import (
     SbomCheckResult,
     ValidationSeverity,
 )
-from sbom_check.profile.rules_spdx3 import SPDX3_PENDING_DECISION_RULES, SPDX3_RULES
+from sbom_check.profile.rules_spdx3 import (
+    SPDX3_PENDING_DECISION_RULES,
+    SPDX3_RULES,
+    register_spdx3_rules,
+)
 from spdx3_validator.engine import ValidationEngine as SPDX3ValidationEngine
 from spdx_validator.engine import ValidationEngine
 
@@ -1106,3 +1111,58 @@ def test_default_profile_applies_configured_spdx3_severities():
     }
     assert severities["spdx3_completeness.package_version"] is ValidationSeverity.ERROR
     assert severities["spdx3_completeness.copyright_text"] is ValidationSeverity.WARNING
+
+
+@pytest.mark.usefixtures("stub_spdx3_core")
+def test_spdx3_rule_registry_is_built_once_per_engine():
+    """Documents validated by one engine share its rule registry."""
+    incomplete = json.loads(
+        (SPDX3_FIXTURE.parent / "incomplete-package.spdx.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    with patch(
+        "sbom_check.engine.register_spdx3_rules", wraps=register_spdx3_rules
+    ) as register:
+        engine = SbomCheckEngine()
+        statuses = [
+            engine.validate_dict(document).profile_status
+            for document in (_spdx3_document(), incomplete, _spdx3_document())
+        ]
+
+    assert register.call_count == 1
+    assert statuses == [
+        ProfileStatus.PASSED,
+        ProfileStatus.FAILED,
+        ProfileStatus.PASSED,
+    ]
+
+
+@pytest.mark.usefixtures("stub_spdx3_core")
+def test_spdx3_rule_registry_reads_the_engine_config_on_every_run():
+    """A shared registry holds no configuration of its own."""
+    engine = SbomCheckEngine()
+    default_config = engine.config
+    typo_rule = "spdx3_completeness.package_supplierr"
+    engine.config = default_config.merge_with(
+        SbomCheckConfig.model_validate(
+            {
+                "metadata": {"name": "Typo", "version": "1.0"},
+                "compliance_requirements": {
+                    "completeness_checks": {typo_rule: {"enabled": False}}
+                },
+            }
+        )
+    )
+
+    typo_result = engine.validate_dict(_spdx3_document())
+    engine.config = default_config
+    default_result = engine.validate_dict(_spdx3_document())
+
+    assert typo_result.profile_status is ProfileStatus.SKIPPED
+    assert [
+        entry.rule_id for entry in typo_result.rules_by_outcome(RuleOutcome.UNSUPPORTED)
+    ] == [typo_rule]
+    assert default_result.profile_status is ProfileStatus.PASSED
+    assert default_result.rules_by_outcome(RuleOutcome.UNSUPPORTED) == []
