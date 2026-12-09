@@ -224,10 +224,10 @@ complete on the strength of a check that never ran:
 
 `rule_coverage` records every completeness rule that was considered, so a
 consumer can distinguish a rule that passed from one that never ran. Outcomes
-are `passed`, `failed`, `skipped` (disabled by configuration),
-`not_applicable` (does not apply to this specification version), and
-`unsupported` (no approved mapping, or evaluation failed). Only `unsupported`
-blocks a document from being reported complete.
+are `passed`, `failed`, `skipped` (disabled, not enabled by the profile, or
+pending a decision), `not_applicable` (does not apply to this specification
+version), and `unsupported` (no approved mapping, or evaluation failed). Only
+`unsupported` blocks a document from being reported complete.
 
 SPDX 2.3 profile rules are not applied to SPDX 3.0.1 documents. They read SPDX
 2.3 JSON field paths such as `packages[]` and `relationships[]`, which do not

@@ -149,9 +149,10 @@ can distinguish a rule that passed from one that never ran:
 }
 ```
 
-Outcomes: `passed`, `failed`, `skipped` (disabled by configuration),
-`not_applicable` (does not apply to this specification version), and
-`unsupported` (no approved mapping, or the rule could not be evaluated).
+Outcomes: `passed`, `failed`, `skipped` (disabled, not enabled by the
+profile, or pending a decision), `not_applicable` (does not apply to this
+specification version), and `unsupported` (no approved mapping, or the rule
+could not be evaluated).
 
 **Only `unsupported` blocks a document from being reported complete.** An
 unevaluated required rule fails closed, because a document must never be
@@ -172,6 +173,11 @@ Before this change, SPDX 3.0.1 results had `profile_status:
 no profile ran. The completeness profile now runs, so SPDX 3.0.1 results
 report `profile_status` as `passed`, `failed` or `skipped`, set
 `profile_valid` to a boolean, and name the profile in `profile_name`.
+`profile_valid` only says that no profile rule reported an error: it can be
+`true` while `profile_status` is `skipped` and `overall_valid` is `false`,
+when `rule_coverage` has an `unsupported` entry (for example a rule that
+could not be evaluated, or a configured rule ID that is not recognised), so
+branch on `profile_status` or `overall_valid` rather than `profile_valid`.
 
 `spdx_valid` does not change. It is the legacy SPDX 2.3 core flag and stays
 `null` for SPDX 3.0.1 documents; read `core_valid` for the SPDX 3.0.1 core
