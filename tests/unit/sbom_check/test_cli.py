@@ -1306,6 +1306,20 @@ def test_collect_sbom_files_deduplicates_brace_matches(tmp_path):
     assert files == [document.resolve()]
 
 
+def test_collect_sbom_files_prints_skipped_path_literally(tmp_path: Path) -> None:
+    """A path that is neither file nor directory is reported as written."""
+    path = tmp_path / "cfg[" / "]missing.json"
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        files = collect_sbom_files((path,), recursive=False, pattern=None)
+
+    assert files == []
+    assert f"Warning: {path} is neither a file nor directory" in (
+        recording.export_text()
+    )
+
+
 def test_generate_config_output_is_loadable_yaml(tmp_path):
     """A generated template must be usable as a configuration file.
 
@@ -1410,6 +1424,42 @@ def test_validate_config_prints_unknown_rule_ids_literally(tmp_path: Path) -> No
 
     assert result.exit_code == 1
     assert "'spdx3_completeness.[bold]x'" in recording.export_text()
+
+
+@pytest.mark.parametrize(
+    ("content", "exit_code", "status"),
+    [
+        ("metadata: {name: c, version: '1.0'}\n", 0, "is valid"),
+        ("metadata: {name: '', version: '1.0'}\n", 1, "has errors"),
+    ],
+)
+def test_validate_config_prints_path_literally(
+    tmp_path: Path, content: str, exit_code: int, status: str
+) -> None:
+    """A config path containing markup is printed as written, not parsed."""
+    (tmp_path / "cfg[").mkdir()
+    config_path = tmp_path / "cfg[" / "]c.yaml"
+    config_path.write_text(content, encoding="utf-8")
+    assert "[/]" in str(config_path)
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == exit_code
+    assert f"Configuration file {status}: {config_path}" in recording.export_text()
+
+
+def test_validate_config_prints_missing_path_literally(tmp_path: Path) -> None:
+    """A missing config path containing markup is reported as written."""
+    config_path = tmp_path / "cfg[" / "]missing.yaml"
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == 3
+    assert f"File not found: {config_path}" in recording.export_text()
 
 
 @pytest.mark.parametrize("args", [["--validate-config"], ["--config"]])

@@ -149,7 +149,8 @@ def collect_sbom_files(
                     files.extend(p.resolve() for p in path.glob(current_pattern))
         else:
             console.print(
-                f"[yellow]Warning: {path} is neither a file nor directory[/yellow]"
+                f"[yellow]Warning: {escape(str(path))} is neither a file nor "
+                "directory[/yellow]"
             )
 
     # Sort for consistent output
@@ -467,7 +468,8 @@ def _validate_config_file(loader: ConfigLoader, config_path: str) -> None:
         # Check if file exists first
         if not Path(config_path).exists():
             console.print(
-                f"[red]Error validating config file: File not found: {config_path}[/red]"
+                "[red]Error validating config file: File not found: "
+                f"{escape(config_path)}[/red]"
             )
             sys.exit(3)
 
@@ -475,10 +477,12 @@ def _validate_config_file(loader: ConfigLoader, config_path: str) -> None:
 
         if is_valid:
             console.print(
-                f"[green]✅ Configuration file is valid: {config_path}[/green]"
+                f"[green]✅ Configuration file is valid: {escape(config_path)}[/green]"
             )
         else:
-            console.print(f"[red]❌ Configuration file has errors: {config_path}[/red]")
+            console.print(
+                f"[red]❌ Configuration file has errors: {escape(config_path)}[/red]"
+            )
             for error in errors:
                 console.print(f"  [red]• {escape(error)}[/red]")
             sys.exit(1)
