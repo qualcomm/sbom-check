@@ -37,7 +37,9 @@ _TIMESTAMP_PATTERN = re.compile(
 _DEPENDENCY_RELATIONSHIP_TYPES = ("contains", "dependsOn")
 # Semantic Versioning 2.0.0, the grammar the SPDX 3.0.1 model's
 # SimpleLicensing/licenseListVersion shape constrains the value to. Always
-# used with fullmatch so trailing text is rejected.
+# used with fullmatch so trailing text is rejected. ASCII-only, as SemVer
+# specifies, like _TIMESTAMP_PATTERN: the model's sh:pattern spells digits
+# as \d, which would also accept non-ASCII digits.
 _LICENSE_LIST_VERSION_PATTERN = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"

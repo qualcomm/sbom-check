@@ -1355,7 +1355,17 @@ class TestLicenseListVersionFullMatch:
     """license_list_version must match the whole value."""
 
     @pytest.mark.parametrize(
-        "value", ["3.25.0junk", "3.25.0 ", "3.25.0.1", "v3.25.0", "3.25", "03.25.0"]
+        "value",
+        [
+            "3.25.0junk",
+            "3.25.0 ",
+            "3.25.0\n",
+            "3.25.0.1",
+            "v3.25.0",
+            "3.25",
+            "03.25.0",
+            "1\u0660.0.0",
+        ],
     )
     def test_trailing_or_invalid_text_fires(self, value: str) -> None:
         """Trailing text and other invalid suffixes are rejected."""
