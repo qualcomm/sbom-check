@@ -231,7 +231,11 @@ def purl_problem(purl: str) -> tuple[str, str] | None:
 def _iter_components(
     document: dict[str, Any],
 ) -> Iterable[tuple[str, dict[str, Any]]]:
-    """Yield top-level and nested components, excluding metadata.component."""
+    """Yield ``$.components`` entries and their nested components.
+
+    ``metadata.component`` and the components nested under it are not
+    yielded, so the completeness checks do not apply to them.
+    """
     for path, element in iter_bom_ref_holders(document):
         if path.startswith("$.components") and ".services" not in path:
             yield path, element

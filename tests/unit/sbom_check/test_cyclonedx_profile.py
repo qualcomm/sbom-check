@@ -468,6 +468,30 @@ def test_nested_components_are_checked() -> None:
     assert "$.components[0].components[0].version" in paths
 
 
+def test_components_nested_under_metadata_component_are_not_profile_checked() -> None:
+    # Children of metadata.component take part in bom-ref uniqueness and
+    # dependency resolution, but the completeness checks see only $.components.
+    document = _complete()
+    del document["components"]
+    document["metadata"]["component"]["components"] = [
+        {"type": "library", "bom-ref": "part", "name": "part", "purl": "pkg:x"}
+    ]
+    document["dependencies"] = [{"ref": "app", "dependsOn": ["part"]}]
+
+    result = _validate(document)
+
+    assert result.core_valid
+    assert [(m.rule_id, m.field_path) for m in result.messages] == [
+        ("cyclonedx_completeness.no_components", "$.components")
+    ]
+
+    document["components"] = [deepcopy(document["metadata"]["component"])]
+    document["components"][0]["bom-ref"] = "part"
+    del document["components"][0]["components"]
+
+    assert "cyclonedx_semantic.duplicate_bom_ref" in _rules(_validate(document))
+
+
 @pytest.mark.parametrize(
     "field", ["serialNumber", "version", "metadata.timestamp", "metadata.tools"]
 )
