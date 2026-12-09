@@ -25,7 +25,7 @@ from cyclone_validator.validators import iter_bom_ref_holders
 from sbom_check.models import ValidationMessage, ValidationSeverity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from sbom_check.config.models import CycloneDXRequirementsConfig
 
@@ -86,7 +86,9 @@ def validate_cyclonedx_completeness(
 
 
 def _check_spec_version(
-    document: dict[str, Any], config: CycloneDXRequirementsConfig, emit: Any
+    document: dict[str, Any],
+    config: CycloneDXRequirementsConfig,
+    emit: Callable[..., None],
 ) -> None:
     version = document.get("specVersion")
     if not isinstance(version, str):
@@ -107,7 +109,9 @@ def _check_spec_version(
 
 
 def _check_document_fields(
-    document: dict[str, Any], config: CycloneDXRequirementsConfig, emit: Any
+    document: dict[str, Any],
+    config: CycloneDXRequirementsConfig,
+    emit: Callable[..., None],
 ) -> None:
     for field in config.document_required_fields:
         if _is_missing(_get(document, field)):
@@ -121,7 +125,9 @@ def _check_document_fields(
             )
 
 
-def _check_dependency_graph(document: dict[str, Any], emit: Any) -> None:
+def _check_dependency_graph(
+    document: dict[str, Any], emit: Callable[..., None]
+) -> None:
     dependencies = document.get("dependencies")
     has_edge = isinstance(dependencies, list) and any(
         isinstance(entry, dict)
@@ -148,7 +154,7 @@ def _check_component(
     path: str,
     component: dict[str, Any],
     config: CycloneDXRequirementsConfig,
-    emit: Any,
+    emit: Callable[..., None],
 ) -> None:
     label = _component_label(component, path)
     for field in config.component_required_fields:
