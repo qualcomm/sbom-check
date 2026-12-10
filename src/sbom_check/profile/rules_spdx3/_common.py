@@ -341,7 +341,31 @@ class _LicenseReference(Enum):
     RESOLVED = "resolved"
     MALFORMED = "malformed"
     DANGLING = "dangling"
+    AMBIGUOUS = "ambiguous"
     WRONG_TYPE = "wrong_type"
+
+
+#: Message fragment for a reference to an id that more than one ``@graph``
+#: entry defines. Such an id does not resolve (see
+#: ``Spdx3Document.element_by_id``), but the element is not missing.
+_DUPLICATE_ID_PROBLEM = "names an id that is defined more than once in the document"
+
+
+def _duplicate_id_remediation(referenced: str) -> str:
+    """Build the remediation for a reference to a duplicated id.
+
+    Args:
+        referenced: What the reference should identify, e.g.
+            ``"license element"``.
+
+    Returns:
+        str: An instruction to keep one definition rather than to add
+        the element, which is already present.
+    """
+    return (
+        f"Keep a single definition of the referenced {referenced} in the "
+        "@graph, or give each definition its own id."
+    )
 
 
 def _is_reference_shape(value: str) -> bool:
@@ -397,8 +421,11 @@ def _resolve_license_reference(doc: Spdx3Document, value: Any) -> _LicenseRefere
         a license or exception on the SPDX License List, or one of the
         model's ``NoneLicense``/``NoAssertionLicense`` individuals);
         ``MALFORMED`` when it is not a reference at all; ``DANGLING``
-        when it names no single element in the graph; ``WRONG_TYPE``
-        when it names an element that is not AnyLicenseInfo.
+        when it names no element in the graph; ``AMBIGUOUS`` when it
+        names an id that more than one graph entry defines; ``WRONG_TYPE``
+        when it names an element that is not AnyLicenseInfo. A License
+        List IRI or license individual resolves even when the graph
+        defines it more than once.
     """
     if isinstance(value, dict):
         types = doc.types_of(value)
@@ -417,7 +444,11 @@ def _resolve_license_reference(doc: Spdx3Document, value: Any) -> _LicenseRefere
             and _is_listed_license_id(iri[len(_LICENSE_LIST_IRI_PREFIX) :])
         ):
             return _LicenseReference.RESOLVED
-        return _LicenseReference.DANGLING
+        return (
+            _LicenseReference.AMBIGUOUS
+            if doc.is_duplicate_id(iri)
+            else _LicenseReference.DANGLING
+        )
     if element.is_type(*_ANY_LICENSE_INFO_TYPES):
         return _LicenseReference.RESOLVED
     return _LicenseReference.WRONG_TYPE
@@ -559,6 +590,9 @@ _LICENSE_REFERENCE_PROBLEMS: dict[_LicenseReference, _ReferenceProblem] = {
         "Add the referenced license element to the @graph, or correct the "
         "dangling reference.",
     ),
+    _LicenseReference.AMBIGUOUS: _ReferenceProblem(
+        _DUPLICATE_ID_PROBLEM, _duplicate_id_remediation("license element")
+    ),
     _LicenseReference.WRONG_TYPE: _ReferenceProblem(
         "does not identify an AnyLicenseInfo element",
         "Point the relationship at a license element such as a "
@@ -572,8 +606,8 @@ class _PackageLicenseRelationshipRule:
 
     A package passes only when it has a relationship of the configured
     type whose targets resolve to AnyLicenseInfo elements. Every target
-    that is dangling, malformed, or of the wrong type is reported on its
-    own, even when another target resolves, matching how ``createdBy``
+    that is dangling, malformed, a duplicated id, or of the wrong type is
+    reported on its own, even when another target resolves, matching how ``createdBy``
     references are reported.
     """
 

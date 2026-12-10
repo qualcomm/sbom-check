@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 from sbom_check.profile.rules_spdx3._common import (
     _CPE_IDENTIFIER_TYPES,
+    _DUPLICATE_ID_PROBLEM,
     _SPDX_3_0_1,
     _document_view,
+    _duplicate_id_remediation,
     _is_absolute_iri,
     _is_nonempty_str,
     _message,
@@ -153,11 +155,12 @@ class CopyrightTextRule(_PackageScalarFieldRule):
 class PackageSupplierRule:
     """``suppliedBy`` must be stated and resolve to an agent element.
 
-    Three distinct outcomes are reported with different messages and
+    Four distinct outcomes are reported with different messages and
     remediation: the property is absent ("states no supplier"); the
     property names an IRI that is not present in the document
-    (dangling reference); or the reference resolves to an element that
-    is not an Agent/Organization/Person/SoftwareAgent.
+    (dangling reference); it names an id that more than one ``@graph``
+    entry defines; or the reference resolves to an element that is not
+    an Agent/Organization/Person/SoftwareAgent.
     """
 
     rule_id = "spdx3_completeness.package_supplier"
@@ -173,7 +176,8 @@ class PackageSupplierRule:
 
         Returns:
             list[ValidationMessage]: One finding per package whose
-            ``suppliedBy`` is absent, dangling, or non-agent.
+            ``suppliedBy`` is absent, dangling, a duplicated id, or
+            non-agent.
         """
         doc = _document_view(document, context)
         messages: list[ValidationMessage] = []
@@ -187,6 +191,21 @@ class PackageSupplierRule:
                         field_path=path,
                         remediation=("Set suppliedBy on the package to an Agent IRI."),
                         section_reference="Supplier & originator",
+                    )
+                )
+                continue
+            if isinstance(value, str) and doc.is_duplicate_id(value):
+                messages.append(
+                    _message(
+                        rule_id=self.rule_id,
+                        message=(
+                            f"Package {path} suppliedBy {value!r} "
+                            f"{_DUPLICATE_ID_PROBLEM}."
+                        ),
+                        field_path=path,
+                        remediation=_duplicate_id_remediation("Agent element"),
+                        section_reference="Supplier & originator",
+                        found_value=value,
                     )
                 )
                 continue

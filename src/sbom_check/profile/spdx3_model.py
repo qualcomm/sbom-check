@@ -610,6 +610,22 @@ class Spdx3Document:
         """
         return dict(self._duplicates)
 
+    def is_duplicate_id(self, element_id: str | None) -> bool:
+        """Check whether an id or IRI reference names a duplicated id.
+
+        Args:
+            element_id: The id or reference to check, expanded as
+                :meth:`element_by_id` does. None is never a duplicate.
+
+        Returns:
+            bool: True if more than one ``@graph`` entry defines the id,
+            so a reference to it does not resolve although its
+            definitions are present.
+        """
+        if not element_id:
+            return False
+        return self.canonical_id(element_id) in self._duplicates
+
     def elements_of_type(self, *types: str) -> list[Spdx3Element]:
         """List all elements matching any of the given normalized types.
 
@@ -858,7 +874,9 @@ class Spdx3Document:
 
         Returns:
             _AgentResolution: The resolved agent (if any) and whether a
-            stated reference failed to resolve to a present element.
+            stated reference names no element in the document. A
+            reference to an id defined more than once is not dangling
+            (see :meth:`is_duplicate_id`).
         """
         value = element.get(prop)
         if isinstance(value, dict):
@@ -866,7 +884,9 @@ class Spdx3Document:
             return _AgentResolution(agent=built, reference_is_dangling=False)
         if isinstance(value, str):
             if (resolved := self.element_by_id(value)) is None:
-                return _AgentResolution(agent=None, reference_is_dangling=True)
+                return _AgentResolution(
+                    agent=None, reference_is_dangling=not self.is_duplicate_id(value)
+                )
             return _AgentResolution(agent=resolved, reference_is_dangling=False)
         return _AgentResolution(agent=None, reference_is_dangling=False)
 
@@ -881,8 +901,8 @@ class Spdx3Document:
         Returns:
             Spdx3Element | None: The resolved agent element. None both
             when the property is absent and when it is stated but
-            unresolvable; use :meth:`reference_is_dangling` to tell
-            those two cases apart.
+            unresolvable; use :meth:`reference_is_dangling` and
+            :meth:`is_duplicate_id` to tell those cases apart.
         """
         return self._resolve_agent_reference(element, prop).agent
 
@@ -896,6 +916,7 @@ class Spdx3Document:
         Returns:
             bool: True if ``prop`` holds an IRI reference that does not
             resolve to any present element. False when the property is
-            absent entirely or resolves successfully.
+            absent entirely, resolves successfully, or names an id
+            defined more than once (see :meth:`is_duplicate_id`).
         """
         return self._resolve_agent_reference(element, prop).reference_is_dangling

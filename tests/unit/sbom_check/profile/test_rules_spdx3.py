@@ -1598,6 +1598,157 @@ class TestDefaultProfileKeepsRuleRemediation:
         assert "createdUsing" in remediation
 
 
+class TestReferencesToDuplicatedIds:
+    """A reference to a duplicated id is reported as ambiguous, not missing."""
+
+    PROBLEM = "names an id that is defined more than once in the document."
+
+    @staticmethod
+    def _duplicate(doc: dict[str, Any], element_id: str) -> dict[str, Any]:
+        original = next(e for e in doc["@graph"] if e.get("spdxId") == element_id)
+        doc["@graph"].append(dict(original))
+        return doc
+
+    @staticmethod
+    def _remediation(referenced: str) -> str:
+        return (
+            f"Keep a single definition of the referenced {referenced} in the "
+            "@graph, or give each definition its own id."
+        )
+
+    def _only(self, rule: Any, doc: dict[str, Any]) -> ValidationMessage:
+        (message,) = rule.evaluate(doc, _context())
+        return message
+
+    def test_supplier(self) -> None:
+        """suppliedBy naming a duplicated Organization."""
+        message = self._only(
+            PackageSupplierRule(), self._duplicate(_copy(COMPLETE_DOC), AGENT_ID)
+        )
+        assert message.message == (
+            f"Package {PKG_ID} suppliedBy {AGENT_ID!r} {self.PROBLEM}"
+        )
+        assert message.remediation == self._remediation("Agent element")
+        assert message.found_value == AGENT_ID
+
+    def test_supplier_compact_iri(self) -> None:
+        """A compact suppliedBy is expanded before the duplicate check."""
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"] = [
+            {**e, "spdxId": f"{SPDX_TERMS}acme"} if e.get("spdxId") == AGENT_ID else e
+            for e in doc["@graph"]
+        ]
+        _element(doc, "software_Package")["suppliedBy"] = "spdx:acme"
+        _element(doc, "CreationInfo")["createdBy"] = [f"{SPDX_TERMS}acme"]
+        message = self._only(
+            PackageSupplierRule(), self._duplicate(doc, f"{SPDX_TERMS}acme")
+        )
+        assert (
+            message.message == f"Package {PKG_ID} suppliedBy 'spdx:acme' {self.PROBLEM}"
+        )
+
+    def test_dangling_supplier_is_still_not_present(self) -> None:
+        """A supplier id with no definition keeps the dangling message."""
+        doc = _copy(COMPLETE_DOC)
+        _element(doc, "software_Package")["suppliedBy"] = (
+            "https://qualcomm.example/spdx/agent/missing"
+        )
+        message = self._only(PackageSupplierRule(), doc)
+        assert message.message == (
+            f"Package {PKG_ID} names a supplier that is not present in the document."
+        )
+
+    def test_creator(self) -> None:
+        """createdBy naming a duplicated Organization."""
+        message = self._only(
+            CreatorsRule(), self._duplicate(_copy(COMPLETE_DOC), AGENT_ID)
+        )
+        assert message.message == (
+            f"CreationInfo _:creationInfo createdBy reference {AGENT_ID!r} "
+            f"{self.PROBLEM}"
+        )
+        assert message.remediation == self._remediation("agent element")
+
+    def test_data_license(self) -> None:
+        """dataLicense naming a duplicated license element."""
+        doc = _copy(COMPLETE_DOC)
+        _element(doc, "SpdxDocument")["dataLicense"] = LICENSE_ID
+        message = self._only(DataLicenseRule(), self._duplicate(doc, LICENSE_ID))
+        assert message.message == (
+            f"SpdxDocument {DOC_ID} dataLicense {LICENSE_ID!r} {self.PROBLEM}"
+        )
+        assert message.remediation == self._remediation("license element")
+
+    def test_listed_license_defined_twice_still_resolves(self) -> None:
+        """A License List IRI resolves without a @graph entry, so defining it
+        twice does not make it unresolved."""
+        listed = "https://spdx.org/licenses/CC0-1.0"
+        doc = _copy(COMPLETE_DOC)
+        _element(doc, "SpdxDocument")["dataLicense"] = listed
+        entry = {
+            "type": "expandedlicensing_ListedLicense",
+            "spdxId": listed,
+            "creationInfo": "_:creationInfo",
+        }
+        doc["@graph"].extend([entry, dict(entry)])
+        assert DataLicenseRule().evaluate(doc, _context()) == []
+
+    @pytest.mark.parametrize(
+        ("rule", "relationship_type"),
+        [
+            (LicenseConcludedRule(), "hasConcludedLicense"),
+            (LicenseDeclaredRule(), "hasDeclaredLicense"),
+        ],
+    )
+    def test_license_relationship_target(
+        self, rule: Any, relationship_type: str
+    ) -> None:
+        """A license relationship whose target is a duplicated license."""
+        message = self._only(rule, self._duplicate(_copy(COMPLETE_DOC), LICENSE_ID))
+        assert message.message == (
+            f"Package {PKG_ID} {relationship_type} target {LICENSE_ID!r} {self.PROBLEM}"
+        )
+        assert message.remediation == self._remediation("license element")
+
+    def test_creation_info(self) -> None:
+        """creationInfo naming a duplicated CreationInfo."""
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"].append(dict(_element(doc, "CreationInfo")))
+        message = self._only(CreationTimestampRule(), doc)
+        assert message.message == (
+            f"SpdxDocument {DOC_ID} creationInfo '_:creationInfo' {self.PROBLEM}"
+        )
+        assert message.remediation == self._remediation("CreationInfo element")
+
+    def test_document_describes(self) -> None:
+        """Every describes target is missing or a duplicated id."""
+        message = self._only(
+            DocumentDescribesRule(), self._duplicate(_copy(COMPLETE_DOC), PKG_ID)
+        )
+        assert message.message == (
+            f"SpdxDocument {DOC_ID} declares a rootElement or describes "
+            "relationship, but none of its targets resolves: each is missing "
+            "or names an id that is defined more than once in the document."
+        )
+        assert message.remediation == (
+            "Point rootElement, or the describes relationship's to, at an "
+            "element defined exactly once in the document's @graph: keep a "
+            "single definition of a duplicated id, and add or correct a "
+            "missing one."
+        )
+
+    def test_document_describes_mixed_duplicate_and_dangling(self) -> None:
+        """A duplicated and a dangling target get the same combined advice."""
+        doc = self._duplicate(_copy(COMPLETE_DOC), PKG_ID)
+        _element(doc, "SpdxDocument")["rootElement"] = [
+            PKG_ID,
+            "https://qualcomm.example/spdx/gone",
+        ]
+        message = self._only(DocumentDescribesRule(), doc)
+        assert "keep a single definition" in (message.remediation or "")
+        assert "add or correct a missing one" in (message.remediation or "")
+
+
 class TestLicenseListVersionFullMatch:
     """license_list_version must match the whole value."""
 

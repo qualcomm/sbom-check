@@ -8,8 +8,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from sbom_check.profile.rules_spdx3._common import (
+    _DUPLICATE_ID_PROBLEM,
     _SPDX_3_0_1,
     _document_view,
+    _duplicate_id_remediation,
     _is_absolute_iri,
     _is_license_list_version,
     _is_nonempty_str,
@@ -234,45 +236,16 @@ class CreationTimestampRule:
             context: The rule context; caches the parsed document view.
 
         Returns:
-            list[ValidationMessage]: A finding naming a missing
-            CreationInfo distinctly from a missing or malformed
-            ``created`` value; otherwise an empty list.
+            list[ValidationMessage]: A finding naming a missing,
+            wrong-type or duplicated CreationInfo distinctly from a
+            missing or malformed ``created`` value; otherwise an empty
+            list.
         """
         doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
             return []
         if (creation_info := doc.creation_info_for(spdx_doc)) is None:
-            if doc.creation_info_is_wrong_type(spdx_doc):
-                return [
-                    _message(
-                        rule_id=self.rule_id,
-                        message=(
-                            f"SpdxDocument {spdx_doc.element_path()} "
-                            "creationInfo does not identify a CreationInfo "
-                            "element."
-                        ),
-                        field_path=spdx_doc.element_path(),
-                        remediation=(
-                            "Point creationInfo at an element of type CreationInfo."
-                        ),
-                        section_reference="Document metadata",
-                        found_value=spdx_doc.get("creationInfo"),
-                    )
-                ]
-            return [
-                _message(
-                    rule_id=self.rule_id,
-                    message=(
-                        f"SpdxDocument {spdx_doc.element_path()} has no "
-                        "resolvable CreationInfo."
-                    ),
-                    field_path=spdx_doc.element_path(),
-                    remediation=(
-                        "Add a CreationInfo element and reference it from creationInfo."
-                    ),
-                    section_reference="Document metadata",
-                )
-            ]
+            return [self._unresolved_creation_info(doc, spdx_doc)]
         created = creation_info.get("created")
         path = creation_info.element_path()
         if not _is_nonempty_str(created):
@@ -305,6 +278,55 @@ class CreationTimestampRule:
             ]
         return []
 
+    def _unresolved_creation_info(
+        self, doc: Spdx3Document, spdx_doc: Spdx3Element
+    ) -> ValidationMessage:
+        """Report a document whose creationInfo does not resolve.
+
+        Args:
+            doc: The document adapter.
+            spdx_doc: The SpdxDocument element.
+
+        Returns:
+            ValidationMessage: A finding worded for a wrong-type target, a
+            reference to a duplicated id, or a missing CreationInfo.
+        """
+        path = spdx_doc.element_path()
+        reference = spdx_doc.get("creationInfo")
+        if doc.creation_info_is_wrong_type(spdx_doc):
+            return _message(
+                rule_id=self.rule_id,
+                message=(
+                    f"SpdxDocument {path} creationInfo does not identify a "
+                    "CreationInfo element."
+                ),
+                field_path=path,
+                remediation="Point creationInfo at an element of type CreationInfo.",
+                section_reference="Document metadata",
+                found_value=reference,
+            )
+        if isinstance(reference, str) and doc.is_duplicate_id(reference):
+            return _message(
+                rule_id=self.rule_id,
+                message=(
+                    f"SpdxDocument {path} creationInfo {reference!r} "
+                    f"{_DUPLICATE_ID_PROBLEM}."
+                ),
+                field_path=path,
+                remediation=_duplicate_id_remediation("CreationInfo element"),
+                section_reference="Document metadata",
+                found_value=reference,
+            )
+        return _message(
+            rule_id=self.rule_id,
+            message=f"SpdxDocument {path} has no resolvable CreationInfo.",
+            field_path=path,
+            remediation=(
+                "Add a CreationInfo element and reference it from creationInfo."
+            ),
+            section_reference="Document metadata",
+        )
+
 
 class CreatorsRule:
     """CreationInfo's ``createdBy`` must list at least one resolvable agent."""
@@ -327,8 +349,9 @@ class CreatorsRule:
         Returns:
             list[ValidationMessage]: A finding for an empty/absent
             ``createdBy``, and a distinct finding per entry that is a
-            dangling IRI, resolves to or is an inline node of a non-agent
-            type, or is neither an IRI nor a node; otherwise an empty list.
+            dangling IRI, names a duplicated id, resolves to or is an
+            inline node of a non-agent type, or is neither an IRI nor a
+            node; otherwise an empty list.
         """
         doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
@@ -402,9 +425,24 @@ class CreatorsRule:
 
         Returns:
             list[ValidationMessage]: One finding if the reference is
-            dangling or names a non-agent element, otherwise empty.
+            dangling, names a duplicated id, or names a non-agent element,
+            otherwise empty.
         """
         if (agent := doc.element_by_id(creator_id)) is None:
+            if doc.is_duplicate_id(creator_id):
+                return [
+                    _message(
+                        rule_id=self.rule_id,
+                        message=(
+                            f"CreationInfo {path} createdBy reference "
+                            f"{creator_id!r} {_DUPLICATE_ID_PROBLEM}."
+                        ),
+                        field_path=path,
+                        remediation=_duplicate_id_remediation("agent element"),
+                        section_reference="Document metadata",
+                        found_value=creator_id,
+                    )
+                ]
             return [
                 _message(
                     rule_id=self.rule_id,
@@ -492,8 +530,8 @@ class DataLicenseRule:
     element in the ``@graph``, an inline AnyLicenseInfo object, an SPDX
     License List IRI (``https://spdx.org/licenses/<id>``), or one of the
     model's ``NoneLicense``/``NoAssertionLicense`` individuals. Missing,
-    malformed (not a reference), dangling, and wrong-type values are
-    reported with distinct messages.
+    malformed (not a reference), dangling, duplicated-id and wrong-type
+    values are reported with distinct messages.
 
     Unlike the SPDX 2.3 rule, it does not require the license to be
     ``CC0-1.0``: any resolving license, ``NoAssertionLicense`` included,
@@ -518,6 +556,9 @@ class DataLicenseRule:
             "Add the referenced license element to the @graph, or correct the "
             "dataLicense reference.",
         ),
+        _LicenseReference.AMBIGUOUS: _ReferenceProblem(
+            _DUPLICATE_ID_PROBLEM, _duplicate_id_remediation("license element")
+        ),
         _LicenseReference.WRONG_TYPE: _ReferenceProblem(
             "does not identify an AnyLicenseInfo element",
             "Point dataLicense at a license element such as a "
@@ -534,8 +575,8 @@ class DataLicenseRule:
 
         Returns:
             list[ValidationMessage]: A finding if ``dataLicense`` is
-            missing/empty, malformed, dangling, or names a non-license
-            element; otherwise an empty list.
+            missing/empty, malformed, dangling, names a duplicated id, or
+            names a non-license element; otherwise an empty list.
         """
         doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:

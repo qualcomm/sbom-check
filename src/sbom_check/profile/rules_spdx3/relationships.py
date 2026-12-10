@@ -49,8 +49,9 @@ class DocumentDescribesRule:
             list[ValidationMessage]: An empty list if at least one
             ``rootElement`` value or ``describes`` relationship target
             resolves to an element in the ``@graph``. Otherwise one
-            finding, worded differently for "nothing is declared" and
-            "something is declared but none of it resolves".
+            finding, worded differently for "nothing is declared",
+            "something is declared but none of it resolves", and "none of
+            it resolves and a target is defined more than once".
         """
         doc = _document_view(document, context)
         if (spdx_doc := doc.spdx_document()) is None:
@@ -72,6 +73,27 @@ class DocumentDescribesRule:
         declared = bool(targets) or doc.has_relationship(
             spdx_doc.element_id, "describes"
         )
+        if declared and any(doc.is_duplicate_id(target) for target in targets):
+            return [
+                _message(
+                    rule_id=self.rule_id,
+                    message=(
+                        f"SpdxDocument {path} declares a rootElement or "
+                        "describes relationship, but none of its targets "
+                        "resolves: each is missing or names an id that is "
+                        "defined more than once in the document."
+                    ),
+                    field_path=path,
+                    remediation=(
+                        "Point rootElement, or the describes relationship's "
+                        "to, at an element defined exactly once in the "
+                        "document's @graph: keep a single definition of a "
+                        "duplicated id, and add or correct a missing one."
+                    ),
+                    section_reference="Relationships",
+                    found_value=targets,
+                )
+            ]
         if declared:
             return [
                 _message(

@@ -506,6 +506,62 @@ def test_duplicate_ids_are_reported_and_do_not_resolve() -> None:
     assert doc.element_by_id("urn:x:one") is not None
 
 
+def test_is_duplicate_id_expands_compact_ids() -> None:
+    dup = "https://spdx.org/rdf/3.0.1/terms/dup"
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                {"type": "Organization", "spdxId": dup},
+                {"type": "Organization", "spdxId": "spdx:dup"},
+                {"type": "Organization", "spdxId": "urn:x:one"},
+            ]
+        }
+    )
+
+    assert doc.is_duplicate_id(dup) is True
+    assert doc.is_duplicate_id("spdx:dup") is True
+    assert doc.is_duplicate_id("urn:x:one") is False
+    assert doc.is_duplicate_id("urn:x:missing") is False
+    assert doc.is_duplicate_id(None) is False
+    assert doc.is_duplicate_id("") is False
+
+
+@pytest.mark.parametrize(
+    ("supplied_by", "dangling", "ambiguous"),
+    [
+        ("urn:x:dup", False, True),
+        ("urn:x:missing", True, False),
+        ("urn:x:one", False, False),
+        (None, False, False),
+    ],
+    ids=["duplicated", "dangling", "resolved", "absent"],
+)
+def test_agent_reference_tells_duplicated_from_dangling(
+    supplied_by: str | None, dangling: bool, ambiguous: bool
+) -> None:
+    package: dict = {"type": "software_Package", "spdxId": "urn:x:pkg"}
+    if supplied_by is not None:
+        package["suppliedBy"] = supplied_by
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                package,
+                {"type": "Organization", "spdxId": "urn:x:dup"},
+                {"type": "Organization", "spdxId": "urn:x:dup"},
+                {"type": "Organization", "spdxId": "urn:x:one"},
+            ]
+        }
+    )
+    (pkg,) = doc.packages()
+
+    assert doc.reference_is_dangling(pkg, "suppliedBy") is dangling
+    assert doc.is_duplicate_id(pkg.get("suppliedBy")) is ambiguous
+    resolved = doc.resolve_agent(pkg, "suppliedBy")
+    assert (resolved.element_id if resolved else None) == (
+        "urn:x:one" if supplied_by == "urn:x:one" else None
+    )
+
+
 def test_creation_info_for_rejects_non_creation_info_reference() -> None:
     doc = Spdx3Document.from_dict(
         {
