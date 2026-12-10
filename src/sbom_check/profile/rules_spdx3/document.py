@@ -93,7 +93,10 @@ class DocumentIdentifierRule:
     duplicates make every reference in the document ambiguous. Duplicates
     that involve a package are left to
     :class:`~sbom_check.profile.rules_spdx3.package.PackageIdentifierRule`
-    so that each is reported once.
+    so that each is reported once. The two rules are coupled: a profile
+    that enables this rule but disables ``package_identifier`` reports no
+    duplicate that involves a package. Both are enabled in the ``default``
+    profile.
     """
 
     rule_id = "spdx3_completeness.document_identifier"
@@ -133,7 +136,9 @@ class DocumentIdentifierRule:
 
         Returns:
             list[ValidationMessage]: One finding per duplicated id none
-            of whose definitions is a package.
+            of whose definitions is a package. A duplicate that involves
+            a package is left to ``package_identifier``, even when that
+            rule is disabled.
         """
         messages: list[ValidationMessage] = []
         for element_id, definitions in doc.duplicate_ids().items():
