@@ -3,8 +3,6 @@
 
 """CycloneDX JSON Schema validation implementations."""
 
-# pylint: disable=fixme
-
 from __future__ import annotations
 
 import json
@@ -357,4 +355,6 @@ __all__ = [
     "CycloneDXValidator",
     "JsonSchemaValidator",
     "SemanticValidator",
+    "iter_bom_ref_holders",
+    "iter_reference_targets",
 ]
