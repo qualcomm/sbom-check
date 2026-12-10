@@ -108,6 +108,53 @@ class DocumentDescribesRule:
         ]
 
 
+#: Relationship types that relate one software artifact to another: the
+#: SPDX 3.0.1 successors of the 2.3 relationship pairs such as CONTAINS /
+#: CONTAINED_BY and GENERATES / GENERATED_FROM, plus ``configures``. Only
+#: these are followed backwards. The other types have an element that many
+#: unrelated artifacts share at one end -- a license, vulnerability, agent or
+#: Tool -- and walking back from it would connect those artifacts to each
+#: other. ``usesTool``, ``trainedOn`` and ``testedOn`` can relate two
+#: packages, but their target is typically a toolchain or dataset that many
+#: packages share, so they are left out on purpose.
+_ARTIFACT_RELATIONSHIP_TYPES = frozenset(
+    {
+        "ancestorOf",
+        "configures",
+        "contains",
+        "copiedTo",
+        "dependsOn",
+        "descendantOf",
+        "expandsTo",
+        "generates",
+        "hasAddedFile",
+        "hasDataFile",
+        "hasDeletedFile",
+        "hasDependencyManifest",
+        "hasDistributionArtifact",
+        "hasDocumentation",
+        "hasDynamicLink",
+        "hasExample",
+        "hasInput",
+        "hasMetadata",
+        "hasOptionalComponent",
+        "hasOptionalDependency",
+        "hasOutput",
+        "hasPrerequisite",
+        "hasProvidedDependency",
+        "hasRequirement",
+        "hasSpecification",
+        "hasStaticLink",
+        "hasTest",
+        "hasTestCase",
+        "hasVariant",
+        "modifiedBy",
+        "packagedBy",
+        "patchedBy",
+    }
+)
+
+
 class NoIsolatedElementsRule:
     """Every software artifact must be reachable from the ``SpdxDocument``.
 
@@ -127,14 +174,30 @@ class NoIsolatedElementsRule:
     common ``SpdxDocument -> software_Sbom -> package`` layout is
     connected. ``element`` lists are membership, not links, and are not
     followed: the ``SpdxDocument`` usually lists every element there.
+
+    ``Relationship`` edges are followed forwards, and artifact edges
+    backwards too. SPDX 3.0.1 dropped the 2.3 reverse relationship types,
+    so many edges point toward the described artifact: 2.3 ``bin
+    GENERATED_FROM src`` is 3.0.1 ``src generates bin``, and ``src`` is
+    reachable when ``bin`` is. An edge is followed backwards only when
+    its type relates two artifacts (``_ARTIFACT_RELATIONSHIP_TYPES``:
+    ``generates``, ``contains``, ``dependsOn``, ``hasInput``, ...) and it
+    points to an element defined once in the ``@graph``. Packages often
+    share one license, vulnerability, ``Tool`` or agent, so an edge such
+    as ``hasConcludedLicense``, ``hasAssociatedVulnerability`` or
+    ``usesTool`` into a shared element is not walked back to the other
+    packages using it. Forward edges are still followed from every
+    reachable element, so a reachable vulnerability reaches the packages
+    it ``affects``.
     """
 
     rule_id = "spdx3_completeness.no_isolated_elements"
     description = (
         "Every package (software_Package or a subclass), software_File and "
         "software_Snippet element must be reachable from the SpdxDocument via "
-        "rootElement, a Relationship chain, or the rootElement of a reachable "
-        "collection."
+        "rootElement, a chain of Relationship elements (artifact "
+        "relationships such as generates followed in either direction), or "
+        "the rootElement of a reachable collection."
     )
     _CHECKED_TYPES = (*PACKAGE_TYPES, "software_File", "software_Snippet")
     spdx_versions = _SPDX_3_0_1
@@ -149,9 +212,10 @@ class NoIsolatedElementsRule:
         Returns:
             list[ValidationMessage]: One finding per package, file or
             snippet element that is not reachable from the ``SpdxDocument``
-            through ``rootElement`` plus a walk of outgoing
-            ``Relationship`` ``to`` edges and of the ``rootElement`` of
-            every reachable collection (``software_Sbom``, ``Bom``,
+            through ``rootElement`` plus a walk of ``Relationship``
+            edges (artifact edges in both directions) and of the
+            ``rootElement`` of every
+            reachable collection (``software_Sbom``, ``Bom``,
             ``Bundle``); otherwise an empty list. A collection's
             ``element`` membership list is not followed.
         """
@@ -174,7 +238,7 @@ class NoIsolatedElementsRule:
                     remediation=(
                         "List this element under rootElement, or link it "
                         "into the document via a chain of Relationship "
-                        "elements starting from the SpdxDocument."
+                        "elements connecting it to the SpdxDocument."
                     ),
                     section_reference="Relationships",
                 )
@@ -190,8 +254,11 @@ class NoIsolatedElementsRule:
             spdx_doc: The SpdxDocument element the walk starts from.
 
         Returns:
-            set[str]: Ids reached through rootElement, outgoing
-            relationships, and the rootElement of reachable collections.
+            set[str]: Ids reached through rootElement, relationships
+            (artifact relationships in either direction), and the
+            rootElement of reachable collections. Relationships of other
+            types, or pointing to an id that does not resolve or is
+            duplicated, are not followed backwards.
         """
         reachable: set[str] = set()
         queue: list[str] = []
@@ -201,22 +268,30 @@ class NoIsolatedElementsRule:
                 reachable.add(element_id)
                 queue.append(element_id)
 
+        if spdx_doc.element_id is not None:
+            visit(spdx_doc.element_id)
         for root in _as_str_list(spdx_doc.get("rootElement")):
             visit(doc.canonical_id(root))
-        for rel in doc.relationships_from(spdx_doc.element_id):
-            for to_id in rel.to_ids:
-                visit(to_id)
 
         while queue:
             current = queue.pop()
             for rel in doc.relationships_from(current):
                 for to_id in rel.to_ids:
                     visit(to_id)
+            if (element := doc.element_by_id(current)) is None:
+                continue
+            # SPDX 3.0.1 has no reverse relationship types, so an artifact
+            # edge into a reachable element connects its source too.
+            for rel in doc.relationships_to(current):
+                if (
+                    rel.from_id is not None
+                    and rel.relationship_type in _ARTIFACT_RELATIONSHIP_TYPES
+                ):
+                    visit(rel.from_id)
             # A reachable collection, such as an software_Sbom listed as the
             # document's rootElement, reaches its own root elements.
-            collection = doc.element_by_id(current)
-            if collection is not None and collection.is_type(*COLLECTION_TYPES):
-                for root in _as_str_list(collection.get("rootElement")):
+            if element.is_type(*COLLECTION_TYPES):
+                for root in _as_str_list(element.get("rootElement")):
                     visit(doc.canonical_id(root))
         return reachable
 

@@ -174,6 +174,45 @@ def test_relationships_from_filters_by_type_and_has_relationship() -> None:
     assert doc.has_relationship(None, "describes") is False
 
 
+def test_relationships_to_lists_each_relationship_once_per_target() -> None:
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                {"type": "Relationship", "spdxId": "r1", "from": "a", "to": ["b", "b"]},
+                {"type": "Relationship", "spdxId": "r2", "from": "c", "to": ["d", "b"]},
+                {"type": "Relationship", "spdxId": "r3", "from": "b", "to": ["d"]},
+                {"type": "Annotation", "spdxId": "n1", "from": "e", "to": ["b"]},
+            ]
+        }
+    )
+
+    assert [rel.element.element_id for rel in doc.relationships_to("b")] == [
+        "r1",
+        "r2",
+    ]
+    assert [rel.element.element_id for rel in doc.relationships_to("d")] == [
+        "r2",
+        "r3",
+    ]
+    assert doc.relationships_to("a") == []
+    assert doc.relationships_to(None) == []
+
+
+def test_relationships_to_expands_compact_ids() -> None:
+    target = "https://spdx.org/rdf/3.0.1/terms/Core/x"
+    doc = Spdx3Document.from_dict(
+        {
+            "@graph": [
+                {"type": "Relationship", "spdxId": "r1", "from": "a", "to": [target]},
+            ]
+        }
+    )
+
+    assert [rel.element.element_id for rel in doc.relationships_to("spdx:Core/x")] == [
+        "r1"
+    ]
+
+
 def test_relationship_to_as_bare_string_is_accepted() -> None:
     doc = Spdx3Document.from_dict(
         {

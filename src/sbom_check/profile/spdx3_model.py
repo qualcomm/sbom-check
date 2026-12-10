@@ -13,7 +13,10 @@ here; this is pure data access and must never raise on malformed input.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _SPDX_IRI_PREFIX = "https://spdx.org/rdf/3.0.1/terms/"
 _SPDX_PREFIX = "spdx:"
@@ -442,13 +445,36 @@ def _build_relationship(
     )
 
 
+def _index_relationships(
+    relationships: tuple[Spdx3Relationship, ...],
+    keys_of: Callable[[Spdx3Relationship], tuple[str, ...]],
+) -> dict[str, tuple[Spdx3Relationship, ...]]:
+    """Index relationships by the ids a key function picks from each.
+
+    Args:
+        relationships: The relationships to index, in document order.
+        keys_of: Returns the ids to index one relationship under, such
+            as its ``from`` id or its ``to`` ids.
+
+    Returns:
+        dict[str, tuple[Spdx3Relationship, ...]]: Each id mapped to the
+        relationships listing it, in document order. A relationship is
+        listed once per id even if ``keys_of`` repeats the id.
+    """
+    index: dict[str, list[Spdx3Relationship]] = {}
+    for relationship in relationships:
+        for key in dict.fromkeys(keys_of(relationship)):
+            index.setdefault(key, []).append(relationship)
+    return {key: tuple(value) for key, value in index.items()}
+
+
 @dataclass(frozen=True)
 class Spdx3Document:
     """A typed, queryable view over a parsed SPDX 3.0.1 JSON-LD document.
 
-    Lookups by id and by relationship source are served from indexes
-    built once per document. Rules are run per element, so linear scans
-    here would make a whole validation run quadratic in graph size.
+    Lookups by id and by relationship source and target are served from
+    indexes built once per document. Rules are run per element, so linear
+    scans here would make a whole validation run quadratic in graph size.
 
     Element ids and IRI references are expanded against the document's
     prefixes (see :meth:`canonical_id`) before they are indexed, looked
@@ -463,6 +489,9 @@ class Spdx3Document:
         default_factory=tuple, repr=False, compare=False
     )
     _relationships_by_from: dict[str, tuple[Spdx3Relationship, ...]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    _relationships_by_to: dict[str, tuple[Spdx3Relationship, ...]] = field(
         default_factory=dict, repr=False, compare=False
     )
     _duplicates: dict[str, tuple[Spdx3Element, ...]] = field(
@@ -522,18 +551,17 @@ class Spdx3Document:
             if element.is_type(*RELATIONSHIP_TYPES)
         )
 
-        by_from: dict[str, list[Spdx3Relationship]] = {}
-        for relationship in relationships:
-            if relationship.from_id is not None:
-                by_from.setdefault(relationship.from_id, []).append(relationship)
-
         return cls(
             elements=tuple(elements),
             _by_id=by_id,
             _relationships=relationships,
-            _relationships_by_from={
-                key: tuple(value) for key, value in by_from.items()
-            },
+            _relationships_by_from=_index_relationships(
+                relationships,
+                lambda rel: () if rel.from_id is None else (rel.from_id,),
+            ),
+            _relationships_by_to=_index_relationships(
+                relationships, lambda rel: rel.to_ids
+            ),
             _duplicates=duplicates,
             _prefixes=prefixes,
         )
@@ -736,6 +764,21 @@ class Spdx3Document:
                 rel for rel in matches if rel.relationship_type == relationship_type
             ]
         return matches
+
+    def relationships_to(self, to_id: str | None) -> list[Spdx3Relationship]:
+        """List relationships whose ``to`` includes a given element id.
+
+        Args:
+            to_id: The id of the element the relationship must point to.
+
+        Returns:
+            list[Spdx3Relationship]: Matching relationships, in document
+            order, each listed once even if ``to`` repeats the id. Empty
+            when ``to_id`` is None.
+        """
+        if not to_id:
+            return []
+        return list(self._relationships_by_to.get(self.canonical_id(to_id), ()))
 
     def has_relationship(self, from_id: str | None, relationship_type: str) -> bool:
         """Check whether a relationship of the given type exists from an element.

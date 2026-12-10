@@ -1351,6 +1351,178 @@ class TestIsolatedNonPackageArtifacts:
         assert NoIsolatedElementsRule().evaluate(doc, _context()) == []
 
 
+class TestIsolatedElementsFollowEdgesBothWays:
+    """no_isolated_elements walks Relationship edges in both directions."""
+
+    OTHER = "https://qualcomm.example/spdx/pkg/other"
+    BUILD = "https://qualcomm.example/spdx/build/1"
+
+    def _isolated(self, doc: dict[str, Any]) -> list[str | None]:
+        return [
+            m.field_path for m in NoIsolatedElementsRule().evaluate(doc, _context())
+        ]
+
+    def _doc_with(self, *extra: dict[str, Any]) -> dict[str, Any]:
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"].append(_second_package(doc, self.OTHER, "other"))
+        doc["@graph"].extend(extra)
+        return doc
+
+    def test_source_that_generates_the_root_is_reachable(self) -> None:
+        """2.3 ``bin GENERATED_FROM src`` is 3.0.1 ``src generates bin``."""
+        doc = self._doc_with(_relationship("generates", self.OTHER, [PKG_ID]))
+        assert self._isolated(doc) == []
+
+    def test_build_input_is_reached_through_the_build(self) -> None:
+        """A build that outputs the root reaches its inputs."""
+        doc = self._doc_with(
+            {
+                "type": "build_Build",
+                "spdxId": self.BUILD,
+                "creationInfo": "_:creationInfo",
+                "build_buildType": "https://qualcomm.example/build-type",
+            },
+            _relationship("hasOutput", self.BUILD, [PKG_ID]),
+            _relationship("hasInput", self.BUILD, [self.OTHER]),
+        )
+        assert self._isolated(doc) == []
+
+    def test_edge_into_the_spdx_document_connects_its_source(self) -> None:
+        """An edge to the SpdxDocument connects, with or without describes."""
+        doc = self._doc_with(_relationship("dependsOn", self.OTHER, [DOC_ID]))
+        doc["@graph"] = [
+            e for e in doc["@graph"] if e.get("relationshipType") != "describes"
+        ]
+        assert self._isolated(doc) == []
+
+    @pytest.mark.parametrize(
+        "license_id",
+        [LICENSE_ID, "https://spdx.org/licenses/Apache-2.0"],
+        ids=["license-element", "listed-license-iri"],
+    )
+    def test_shared_license_does_not_connect_a_package(self, license_id: str) -> None:
+        """Using the same license as a reachable package does not connect."""
+        doc = self._doc_with(
+            _relationship("hasDeclaredLicense", PKG_ID, [license_id]),
+            _relationship("hasConcludedLicense", self.OTHER, [license_id]),
+        )
+        assert self._isolated(doc) == [self.OTHER]
+
+    def test_edge_to_a_dangling_id_does_not_connect(self) -> None:
+        """An id with no element is not walked backwards, even when a
+        reachable element points at it."""
+        missing = "https://qualcomm.example/spdx/missing"
+        doc = self._doc_with(
+            _relationship("generates", PKG_ID, [missing]),
+            _relationship("generates", self.OTHER, [missing]),
+        )
+        assert self._isolated(doc) == [self.OTHER]
+
+    @pytest.mark.parametrize(
+        ("hub_type", "hub_id", "forward_from_hub", "rel_type"),
+        [
+            (
+                "security_Vulnerability",
+                "https://qualcomm.example/spdx/vuln/cve",
+                False,
+                "hasAssociatedVulnerability",
+            ),
+            (
+                "security_Vulnerability",
+                "https://qualcomm.example/spdx/vuln/cve",
+                True,
+                "doesNotAffect",
+            ),
+            ("Tool", "https://qualcomm.example/spdx/tool/gcc", False, "usesTool"),
+            ("Organization", AGENT_ID, False, "availableFrom"),
+            (
+                "expandedlicensing_ListedLicenseException",
+                "https://qualcomm.example/spdx/license/exception",
+                False,
+                "hasConcludedLicense",
+            ),
+        ],
+        ids=["vulnerability", "vex", "tool", "organization", "license-exception"],
+    )
+    def test_shared_hub_does_not_connect_a_package(
+        self, hub_type: str, hub_id: str, forward_from_hub: bool, rel_type: str
+    ) -> None:
+        """Relating to the same non-artifact element as a reachable package
+        does not connect, whichever end of the edge the hub is on."""
+        hub = {"type": hub_type, "spdxId": hub_id, "creationInfo": "_:creationInfo"}
+        extra: list[dict[str, Any]] = [] if hub_id == AGENT_ID else [hub]
+        if forward_from_hub:
+            extra.append(_relationship(rel_type, hub_id, [PKG_ID, self.OTHER]))
+        else:
+            extra.append(_relationship(rel_type, PKG_ID, [hub_id]))
+            extra.append(_relationship(rel_type, self.OTHER, [hub_id]))
+        doc = self._doc_with(*extra)
+        assert self._isolated(doc) == [self.OTHER]
+
+    def test_configuration_file_is_reached_through_what_it_configures(self) -> None:
+        """``cfg configures root`` connects the configuration file."""
+        cfg = "https://qualcomm.example/spdx/file/app.conf"
+        doc = self._doc_with(
+            {
+                "type": "software_File",
+                "spdxId": cfg,
+                "creationInfo": "_:creationInfo",
+                "name": "app.conf",
+            },
+            _relationship("configures", cfg, [PKG_ID]),
+        )
+        assert self._isolated(doc) == [self.OTHER]
+
+    @pytest.mark.parametrize("rel_type", ["usesTool", "trainedOn", "testedOn"])
+    def test_shared_tool_or_dataset_package_does_not_connect(
+        self, rel_type: str
+    ) -> None:
+        """A package used as a tool or dataset by the root does not connect
+        another package that uses it."""
+        shared = "https://qualcomm.example/spdx/pkg/shared"
+        doc = self._doc_with(
+            _second_package(COMPLETE_DOC, shared, "shared"),
+            _relationship(rel_type, PKG_ID, [shared]),
+            _relationship(rel_type, self.OTHER, [shared]),
+        )
+        assert self._isolated(doc) == [self.OTHER]
+
+    def test_non_artifact_edge_into_the_document_does_not_connect(self) -> None:
+        """An ``other`` edge to the SpdxDocument is not walked backwards."""
+        doc = self._doc_with(_relationship("other", self.OTHER, [DOC_ID]))
+        assert self._isolated(doc) == [self.OTHER]
+
+    def test_full_iri_relationship_type_is_an_artifact_edge(self) -> None:
+        """The type check uses the normalized short name."""
+        rel = _relationship("generates", self.OTHER, [PKG_ID])
+        rel["relationshipType"] = f"{SPDX_TERMS}Core/RelationshipType/generates"
+        assert self._isolated(self._doc_with(rel)) == []
+
+    def test_island_of_related_packages_is_reported(self) -> None:
+        """Packages related only to each other are both isolated."""
+        third = "https://qualcomm.example/spdx/pkg/third"
+        doc = self._doc_with(
+            _second_package(COMPLETE_DOC, third, "third"),
+            _relationship("dependsOn", self.OTHER, [third]),
+        )
+        assert self._isolated(doc) == [self.OTHER, third]
+
+    def test_edge_into_a_duplicated_id_is_not_followed_backwards(self) -> None:
+        """A duplicated id resolves to nothing, so edges into it don't connect."""
+        doc = self._doc_with(_relationship("generates", self.OTHER, [PKG_ID]))
+        doc["@graph"].append(dict(_element(doc, "software_Package")))
+        assert self._isolated(doc) == [self.OTHER]
+
+    def test_compact_iri_target_is_expanded(self) -> None:
+        """An edge whose to is a compact IRI for the root still connects."""
+        doc = self._doc_with(_relationship("generates", self.OTHER, ["q:libwidget"]))
+        doc["@context"] = [
+            doc["@context"],
+            {"q": "https://qualcomm.example/spdx/pkg/"},
+        ]
+        assert self._isolated(doc) == []
+
+
 class TestLicenseListVersionFullMatch:
     """license_list_version must match the whole value."""
 
