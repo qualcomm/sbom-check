@@ -176,12 +176,12 @@ cyclonedx_requirements:
     missing_component_field: ERROR
     no_components: ERROR            # "creator metadata only" SBOMs
     missing_dependency_graph: ERROR # components present, but no dependsOn edges
-    invalid_purl: WARNING           # ecosystem-aware Package URL check
+    invalid_purl: ERROR             # ecosystem-aware Package URL check
     unrecognized_purl_type: INFO    # purl type has no validation rules in packageurl
     below_minimum_spec_version: ERROR
 ```
 
-Required fields and purl checks apply to every component under `components`, including nested ones. `metadata.component` describes the product rather than one of its parts, so it is not checked. Components nested under it (`metadata.component.components`) are not checked yet either: they count for bom-ref uniqueness and dependency resolution, but get no required-field or purl checks, and a BOM that lists its parts only there is reported as `no_components`. `metadata.tools` accepts both the array form (before 1.5) and the object form (1.5 and later). A purl whose type packageurl has no rules for (an internal type such as `pkg:qualcomm/...`, or a registered type such as `yocto` that it does not cover yet) is reported by `unrecognized_purl_type`, not `invalid_purl`, so raising `invalid_purl` alone does not make such purls errors. A version below `minimum_spec_version` is reported at the configured severity, so a profile can accept CycloneDX 1.2 with a warning. A profile with no `cyclonedx_requirements` section rejects versions below 1.3.
+Required fields and purl checks apply to every component under `components`, including nested ones. `metadata.component` describes the product rather than one of its parts, so it is not checked. Components nested under it (`metadata.component.components`) are not checked yet either: they count for bom-ref uniqueness and dependency resolution, but get no required-field or purl checks, and a BOM that lists its parts only there is reported as `no_components`. `metadata.tools` accepts both the array form (before 1.5) and the object form (1.5 and later). A purl whose type packageurl has no rules for (an internal type such as `pkg:qualcomm/...`, or a registered type such as `yocto` that it does not cover yet) is reported by `unrecognized_purl_type`, not `invalid_purl`. By default, a purl that does not parse or breaks its ecosystem's rules fails the profile just as a missing one does, while an unrecognized type is only reported as INFO. A version below `minimum_spec_version` is reported at the configured severity, so a profile can accept CycloneDX 1.2 with a warning. A profile with no `cyclonedx_requirements` section rejects versions below 1.3.
 
 #### Vendor overrides
 

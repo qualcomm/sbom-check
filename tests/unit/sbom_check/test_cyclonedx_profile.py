@@ -363,22 +363,27 @@ def test_semantic_failures_are_hard_errors_even_with_relaxed_profile() -> None:
         ("pkg:maven/commons-lang3@3.14", "Namespace is required"),
         ("not-a-purl", "scheme"),
         ("pkg:qualcomm/", "name component"),
+        ("N/A", "scheme"),
+        (" pkg:pypi/requests@2.32.0", "scheme"),
     ],
 )
-def test_invalid_purl_is_warning_with_vulnerability_explanation(
-    purl: str, reason: str
+@pytest.mark.parametrize("profile", ["default", "qualcomm_cyclonedx"])
+def test_invalid_purl_is_error_with_vulnerability_explanation(
+    purl: str, reason: str, profile: str
 ) -> None:
     document = _complete()
     document["components"][0]["purl"] = purl
 
-    result = _validate(document)
+    result = _validate(document, profile_name=profile)
 
     assert _rules(result) == ["cyclonedx_completeness.invalid_purl"]
     message = result.messages[0]
-    assert message.severity is ValidationSeverity.WARNING
+    assert message.severity is ValidationSeverity.ERROR
     assert reason in message.message
     assert "silently missed" in message.message
-    assert result.overall_valid
+    assert result.core_valid
+    assert result.profile_status is ProfileStatus.FAILED
+    assert not result.overall_valid
 
 
 @pytest.mark.parametrize(
@@ -427,7 +432,7 @@ def test_unrecognized_purl_type_severity_is_configurable(severity: str) -> None:
     document["components"][0]["purl"] = "pkg:qualcomm/a@1"
     config = SbomCheckConfig.create_qualcomm_cyclonedx()
     config.cyclonedx_requirements = CycloneDXRequirementsConfig(
-        severities={"unrecognized_purl_type": severity, "invalid_purl": "ERROR"}
+        severities={"unrecognized_purl_type": severity}
     )
 
     result = _validate(document, config=config)
@@ -641,19 +646,20 @@ def test_profile_without_cyclonedx_section_is_not_applicable() -> None:
     assert result.profile_status is ProfileStatus.NOT_APPLICABLE
 
 
-def test_severity_override_can_disable_or_escalate_checks() -> None:
+def test_severity_override_can_disable_or_relax_checks() -> None:
     document = _complete()
     document["components"][0]["purl"] = "not-a-purl"
     del document["components"][0]["supplier"]
     config = SbomCheckConfig.create_qualcomm_cyclonedx()
     config.cyclonedx_requirements = CycloneDXRequirementsConfig(
-        severities={"invalid_purl": "ERROR", "missing_component_field": "OFF"}
+        severities={"invalid_purl": "WARNING", "missing_component_field": "OFF"}
     )
 
     result = _validate(document, config=config)
 
     assert _rules(result) == ["cyclonedx_completeness.invalid_purl"]
-    assert result.messages[0].severity is ValidationSeverity.ERROR
+    assert result.messages[0].severity is ValidationSeverity.WARNING
+    assert result.overall_valid
 
 
 def test_severities_from_yaml_accept_unquoted_off_and_any_case(
@@ -728,7 +734,7 @@ def test_vendor_override_file_changes_only_what_it_lists(tmp_path: Path) -> None
         "metadata: {name: Vendor X, version: '1'}\n"
         "cyclonedx_requirements:\n"
         "  component_required_fields: [name, version, purl, bom-ref, type]\n"
-        "  severities: {invalid_purl: ERROR}\n"
+        "  severities: {invalid_purl: WARNING}\n"
     )
 
     config = ConfigLoader().load_with_profile("default", override)
@@ -736,7 +742,7 @@ def test_vendor_override_file_changes_only_what_it_lists(tmp_path: Path) -> None
     cdx = config.cyclonedx_requirements
     assert cdx is not None
     assert "supplier.name" not in cdx.component_required_fields
-    assert cdx.severity("invalid_purl") == "ERROR"
+    assert cdx.severity("invalid_purl") == "WARNING"
     assert cdx.severity("no_components") == "ERROR"
     assert cdx.minimum_spec_version == "1.3"
     # A partial override must not wipe the SPDX defaults it did not mention.
@@ -783,7 +789,7 @@ def test_severity_overrides_merge_per_check_across_layers(tmp_path: Path) -> Non
     first = tmp_path / "first.yaml"
     first.write_text(
         "metadata: {name: First, version: '1'}\n"
-        "cyclonedx_requirements: {severities: {invalid_purl: ERROR}}\n"
+        "cyclonedx_requirements: {severities: {invalid_purl: WARNING}}\n"
     )
     config = ConfigLoader().load_with_profile(
         "default",
@@ -795,7 +801,7 @@ def test_severity_overrides_merge_per_check_across_layers(tmp_path: Path) -> Non
 
     cdx = config.cyclonedx_requirements
     assert cdx is not None
-    assert cdx.severity("invalid_purl") == "ERROR"
+    assert cdx.severity("invalid_purl") == "WARNING"
     assert cdx.severity("no_components") == "WARNING"
     assert cdx.severity("missing_dependency_graph") == "ERROR"
 

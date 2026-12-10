@@ -191,7 +191,7 @@ def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
         "missing_component_field": "ERROR",
         "no_components": "ERROR",
         "missing_dependency_graph": "ERROR",
-        "invalid_purl": "WARNING",
+        "invalid_purl": "ERROR",
         "unrecognized_purl_type": "INFO",
         "below_minimum_spec_version": "ERROR",
     }
