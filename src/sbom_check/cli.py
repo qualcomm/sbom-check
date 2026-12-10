@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from rich.console import Console
+from rich.markup import escape
 
 try:
     from sbom_check._version import version as __version__
@@ -148,7 +149,8 @@ def collect_sbom_files(
                     files.extend(p.resolve() for p in path.glob(current_pattern))
         else:
             console.print(
-                f"[yellow]Warning: {path} is neither a file nor directory[/yellow]"
+                f"[yellow]Warning: {escape(str(path))} is neither a file nor "
+                "directory[/yellow]"
             )
 
     # Sort for consistent output
@@ -223,6 +225,7 @@ def output_json_multiple(results: list[tuple[Path, Any]]) -> None:
                 "spdx_valid": result.spdx_valid,
                 "profile_valid": result.profile_valid,
                 "profile_name": result.profile_name,
+                "rule_coverage": _rule_coverage_payload(result),
                 "summary": {
                     "errors": result.summary.errors,
                     "warnings": result.summary.warnings,
@@ -251,7 +254,7 @@ def output_json_multiple(results: list[tuple[Path, Any]]) -> None:
         ],
     }
 
-    console.print(json.dumps(output_data, indent=2))
+    _emit_json(output_data)
 
 
 @click.command()
@@ -427,7 +430,7 @@ def main(  # noqa: PLR0917,RUF100
         sys.exit(0 if overall_valid else 1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -450,9 +453,12 @@ def _generate_config(loader: ConfigLoader, profile: str) -> None:
     """Generate a configuration template."""
     try:
         template = loader.generate_template(profile, include_comments=True)
-        console.print(template)
+        # Written to stdout rather than through the console: a generated
+        # template is meant to be redirected to a file and loaded back, and
+        # the console word-wraps long values into invalid YAML.
+        click.echo(template)
     except Exception as e:
-        console.print(f"[red]Error generating config template: {e}[/red]")
+        console.print(f"[red]Error generating config template: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -462,7 +468,8 @@ def _validate_config_file(loader: ConfigLoader, config_path: str) -> None:
         # Check if file exists first
         if not Path(config_path).exists():
             console.print(
-                f"[red]Error validating config file: File not found: {config_path}[/red]"
+                "[red]Error validating config file: File not found: "
+                f"{escape(config_path)}[/red]"
             )
             sys.exit(3)
 
@@ -470,16 +477,18 @@ def _validate_config_file(loader: ConfigLoader, config_path: str) -> None:
 
         if is_valid:
             console.print(
-                f"[green]✅ Configuration file is valid: {config_path}[/green]"
+                f"[green]✅ Configuration file is valid: {escape(config_path)}[/green]"
             )
         else:
-            console.print(f"[red]❌ Configuration file has errors: {config_path}[/red]")
+            console.print(
+                f"[red]❌ Configuration file has errors: {escape(config_path)}[/red]"
+            )
             for error in errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error validating config file: {e}[/red]")
+        console.print(f"[red]Error validating config file: {escape(str(e))}[/red]")
         sys.exit(3)
 
 
@@ -501,16 +510,36 @@ def _result_profile_status(result: Any) -> ProfileStatus:
     return ProfileStatus.NOT_APPLICABLE
 
 
+def _print_unevaluated_rules(result: Any) -> None:
+    """Print profile rules that could not be evaluated.
+
+    Args:
+        result: Validation result carrying optional rule coverage.
+    """
+    coverage = getattr(result, "rule_coverage", None)
+    if not isinstance(coverage, list):
+        return
+    for entry in coverage:
+        if not getattr(entry, "blocks_completeness", False):
+            continue
+        # Rule ids come from user configuration and reasons can carry
+        # exception text, so neither may be read as console markup.
+        reason = f": {escape(entry.reason)}" if entry.reason else ""
+        console.print(
+            f"[yellow]   • {escape(entry.rule_id)} not evaluated{reason}[/yellow]"
+        )
+
+
 def _print_text_result(result: Any, file_path: str) -> None:
     """Print validation result in text format."""
-    console.print(f"\n[bold]Validation Results for: {file_path}[/bold]")
+    console.print(f"\n[bold]Validation Results for: {escape(str(file_path))}[/bold]")
     profile_status = _result_profile_status(result)
     profile_name = (
         result.profile_name
         if profile_status is not ProfileStatus.NOT_APPLICABLE
         else "N/A"
     )
-    console.print(f"Profile: {profile_name or 'Unknown'}")
+    console.print(f"Profile: {escape(str(profile_name or 'Unknown'))}")
 
     # Overall status
     if result.overall_valid:
@@ -537,8 +566,14 @@ def _print_text_result(result: Any, file_path: str) -> None:
         console.print("[blue]Info: Profile Validation: NOT APPLICABLE[/blue]")
     elif profile_status is ProfileStatus.PASSED:
         console.print("[green]✅ Profile Validation: PASSED[/green]")
+    elif profile_status is ProfileStatus.SKIPPED:
+        # A profile with a rule that could not be evaluated is not a
+        # profile that failed, and it is never a pass.
+        console.print("[yellow]⚠️  Profile Validation: SKIPPED[/yellow]")
+        _print_unevaluated_rules(result)
     else:
         console.print("[red]❌ Profile Validation: FAILED[/red]")
+        _print_unevaluated_rules(result)
 
     # Messages
     if result.messages:
@@ -572,29 +607,75 @@ def _print_text_result(result: Any, file_path: str) -> None:
 
 
 def _print_message(msg: Any, color: str) -> None:
-    """Print a single validation message."""
-    console.print(f"  [{color}]• {msg.message}[/{color}]")
+    """Print a single validation message.
+
+    Message fields carry document values and user-configured text, so they
+    are escaped and never read as console markup.
+    """
+    console.print(f"  [{color}]• {escape(str(msg.message))}[/{color}]")
 
     if msg.field_path:
-        console.print(f"    Field: {msg.field_path}")
+        console.print(f"    Field: {escape(str(msg.field_path))}")
 
     if msg.json_path:
-        console.print(f"    JSON path: {msg.json_path}")
+        console.print(f"    JSON path: {escape(str(msg.json_path))}")
 
     if msg.affected_element:
-        console.print(f"    Affected element: {msg.affected_element}")
+        console.print(f"    Affected element: {escape(str(msg.affected_element))}")
 
     if msg.found_value is not None:
-        console.print(f"    Found: {msg.found_value}")
+        console.print(f"    Found: {escape(str(msg.found_value))}")
 
     if msg.expected_value is not None:
-        console.print(f"    Expected: {msg.expected_value}")
+        console.print(f"    Expected: {escape(str(msg.expected_value))}")
 
     if msg.section_reference:
-        console.print(f"    Reference: {msg.section_reference}")
+        console.print(f"    Reference: {escape(str(msg.section_reference))}")
 
     if msg.remediation:
-        console.print(f"    Remediation: {msg.remediation}")
+        console.print(f"    Remediation: {escape(str(msg.remediation))}")
+
+
+def _rule_coverage_payload(result: Any) -> list[dict[str, Any]]:
+    """Serialise profile rule coverage for machine-readable output.
+
+    Consumers need to distinguish a rule that passed from one that never
+    ran, so every coverage entry is reported with its outcome.
+
+    Args:
+        result: Validation result carrying optional rule coverage.
+
+    Returns:
+        list[dict[str, Any]]: One entry per recorded rule, empty when the
+        result carries no coverage.
+    """
+    coverage = getattr(result, "rule_coverage", None)
+    if not isinstance(coverage, list):
+        return []
+
+    return [
+        {
+            "rule_id": entry.rule_id,
+            "outcome": entry.outcome.value,
+            "severity": entry.severity.value if entry.severity else None,
+            "description": entry.description,
+            "reason": entry.reason,
+        }
+        for entry in coverage
+    ]
+
+
+def _emit_json(payload: dict[str, Any]) -> None:
+    """Write a JSON payload to stdout verbatim.
+
+    ``console.print`` applies rich markup and word-wrapping, which inserts
+    newlines inside long string values and produces output that is not
+    parseable JSON. Machine-readable output must bypass the console.
+
+    Args:
+        payload: The JSON-serialisable result payload.
+    """
+    click.echo(json.dumps(payload, indent=2))
 
 
 def _print_json_result(result: Any) -> None:
@@ -609,6 +690,7 @@ def _print_json_result(result: Any) -> None:
         "spdx_valid": result.spdx_valid,
         "profile_valid": result.profile_valid,
         "profile_name": result.profile_name,
+        "rule_coverage": _rule_coverage_payload(result),
         "file_path": result.file_path,
         "summary": {
             "errors": result.summary.errors,
@@ -635,7 +717,7 @@ def _print_json_result(result: Any) -> None:
         ],
     }
 
-    console.print(json.dumps(json_result, indent=2))
+    _emit_json(json_result)
 
 
 if __name__ == "__main__":

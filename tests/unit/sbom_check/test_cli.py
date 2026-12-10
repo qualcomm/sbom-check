@@ -3,6 +3,7 @@
 
 """Unit tests for CLI module."""
 
+import io
 import json
 import re
 import subprocess
@@ -14,7 +15,9 @@ from unittest.mock import Mock, patch
 from urllib.error import URLError
 
 import pytest
+import yaml
 from click.testing import CliRunner
+from rich.console import Console
 
 import sbom_check.cli as sbom_cli
 from sbom_check.cli import (
@@ -24,8 +27,12 @@ from sbom_check.cli import (
     collect_sbom_files,
     main,
 )
+from sbom_check.config.loader import ConfigLoader
 from sbom_check.models import (
+    DocumentFormat,
     ProfileStatus,
+    RuleCoverage,
+    RuleOutcome,
     SbomCheckResult,
     ValidationMessage,
     ValidationSeverity,
@@ -1250,16 +1257,42 @@ def test_text_output_uses_core_label_for_unknown_documents():
     assert "Profile: N/A" in output
 
 
-def test_json_output_includes_detected_format_and_specification():
+def test_json_output_includes_detected_format_and_specification(capsys):
     """JSON output exposes format-neutral metadata."""
     result = _format_result("CycloneDX", "1.7")
 
-    with patch("sbom_check.cli.console") as mocked_console:
-        _print_json_result(result)
+    _print_json_result(result)
 
-    output = mocked_console.print.call_args.args[0]
+    output = capsys.readouterr().out
     assert '"document_format": "CycloneDX"' in output
     assert '"spec_version": "1.7"' in output
+
+
+def test_json_output_is_parseable_for_long_messages(capsys):
+    """JSON output must never be word-wrapped into invalid JSON.
+
+    Printing through the rich console wraps long string values across
+    lines, which injects newlines inside JSON strings and breaks any
+    consumer that parses the output.
+    """
+    result = _format_result("SPDX", "2.3")
+    result.messages = [
+        ValidationMessage(
+            severity=ValidationSeverity.ERROR,
+            message=(
+                "Package https://example.com/spdx/pkg/with-a-long-identifier "
+                "names a supplier that is not present in the document, so "
+                "the supplier cannot be resolved to an Agent element and the "
+                "package does not identify who supplied it."
+            ),
+            rule_id="spdx3_completeness.package_supplier",
+        )
+    ]
+
+    _print_json_result(result)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["messages"][0]["message"] == result.messages[0].message
 
 
 def test_collect_sbom_files_deduplicates_brace_matches(tmp_path):
@@ -1271,3 +1304,185 @@ def test_collect_sbom_files_deduplicates_brace_matches(tmp_path):
     )
 
     assert files == [document.resolve()]
+
+
+def test_collect_sbom_files_prints_skipped_path_literally(tmp_path: Path) -> None:
+    """A path that is neither file nor directory is reported as written."""
+    path = tmp_path / "cfg[" / "]missing.json"
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        files = collect_sbom_files((path,), recursive=False, pattern=None)
+
+    assert files == []
+    assert f"Warning: {path} is neither a file nor directory" in (
+        recording.export_text()
+    )
+
+
+def test_generate_config_output_is_loadable_yaml(tmp_path):
+    """A generated template must be usable as a configuration file.
+
+    Regression: printing through the rich console word-wraps long values
+    such as error_message, splitting them across lines and producing YAML
+    that no parser accepts.
+    """
+    runner = CliRunner()
+
+    result = runner.invoke(main, ["--generate-config"])
+
+    assert result.exit_code == 0
+    parsed = yaml.safe_load(result.output)
+    checks = parsed["compliance_requirements"]["completeness_checks"]
+    assert checks["spdx3_completeness.package_supplier"]["severity"] == "ERROR"
+
+    config_path = tmp_path / "generated.yaml"
+    config_path.write_text(result.output, encoding="utf-8")
+    reloaded = ConfigLoader().load_from_file(config_path)
+    assert len(reloaded.compliance_requirements.completeness_checks) == len(checks)
+
+
+def _render_text_result(result: object) -> str:
+    """Render a result through the real console and return the plain text."""
+    recording = Console(record=True, width=200, file=io.StringIO())
+    with patch("sbom_check.cli.console", recording):
+        _print_text_result(result, "bom.spdx.json")
+    return recording.export_text()
+
+
+def _coverage_result(profile_status: ProfileStatus) -> SbomCheckResult:
+    return SbomCheckResult(
+        overall_valid=False,
+        spdx_valid=None,
+        profile_valid=profile_status is not ProfileStatus.FAILED,
+        core_valid=True,
+        profile_status=profile_status,
+        document_format=DocumentFormat.SPDX3,
+        spec_version="3.0.1",
+        rule_coverage=[
+            RuleCoverage(
+                rule_id="spdx3_completeness.package_name", outcome=RuleOutcome.FAILED
+            ),
+            RuleCoverage(
+                rule_id="custom.[bold]rule",
+                outcome=RuleOutcome.UNSUPPORTED,
+                reason="evaluation failed: KeyError('[red]x')",
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "profile_status", [ProfileStatus.SKIPPED, ProfileStatus.FAILED]
+)
+def test_text_output_names_unevaluated_rules(profile_status: ProfileStatus) -> None:
+    """Unevaluated rules are listed whether the profile is skipped or failed."""
+    output = _render_text_result(_coverage_result(profile_status))
+
+    assert (
+        "• custom.[bold]rule not evaluated: evaluation failed: KeyError('[red]x')"
+        in output
+    )
+    assert "package_name not evaluated" not in output
+
+
+def test_text_output_prints_message_fields_literally() -> None:
+    """Bracketed text in messages, values and remediation is not markup."""
+    result = _coverage_result(ProfileStatus.FAILED)
+    result.messages = [
+        ValidationMessage(
+            severity=ValidationSeverity.ERROR,
+            message="created '2026-01-15[/]T00:00:00Z' is not valid",
+            rule_id="spdx3_completeness.creation_timestamp",
+            field_path="_:ci",
+            found_value="2026-01-15[/]T00:00:00Z",
+            remediation="Set suppliedBy [/] or ask [bold]legal",
+        )
+    ]
+
+    output = _render_text_result(result)
+
+    assert "• created '2026-01-15[/]T00:00:00Z' is not valid" in output
+    assert "Found: 2026-01-15[/]T00:00:00Z" in output
+    assert "Remediation: Set suppliedBy [/] or ask [bold]legal" in output
+
+
+def test_validate_config_prints_unknown_rule_ids_literally(tmp_path: Path) -> None:
+    """A mistyped rule id containing brackets is reported as written."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "metadata: {name: c, version: '1.0'}\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        "    'spdx3_completeness.[bold]x': {enabled: false}\n",
+        encoding="utf-8",
+    )
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == 1
+    assert "'spdx3_completeness.[bold]x'" in recording.export_text()
+
+
+@pytest.mark.parametrize(
+    ("content", "exit_code", "status"),
+    [
+        ("metadata: {name: c, version: '1.0'}\n", 0, "is valid"),
+        ("metadata: {name: '', version: '1.0'}\n", 1, "has errors"),
+    ],
+)
+def test_validate_config_prints_path_literally(
+    tmp_path: Path, content: str, exit_code: int, status: str
+) -> None:
+    """A config path containing markup is printed as written, not parsed."""
+    (tmp_path / "cfg[").mkdir()
+    config_path = tmp_path / "cfg[" / "]c.yaml"
+    config_path.write_text(content, encoding="utf-8")
+    assert "[/]" in str(config_path)
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == exit_code
+    assert f"Configuration file {status}: {config_path}" in recording.export_text()
+
+
+def test_validate_config_prints_missing_path_literally(tmp_path: Path) -> None:
+    """A missing config path containing markup is reported as written."""
+    config_path = tmp_path / "cfg[" / "]missing.yaml"
+    recording = Console(record=True, width=400, file=io.StringIO())
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, ["--validate-config", str(config_path)])
+
+    assert result.exit_code == 3
+    assert f"File not found: {config_path}" in recording.export_text()
+
+
+@pytest.mark.parametrize("args", [["--validate-config"], ["--config"]])
+def test_invalid_config_error_is_printed_literally(
+    tmp_path: Path, temp_spdx_file: Path, args: list[str]
+) -> None:
+    """A config error quoting bracketed values does not crash the console."""
+    config_path = tmp_path / "bad.yaml"
+    config_path.write_text(
+        "metadata: {name: c, version: '1.0'}\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        "    'x[/]': {severity: '[/]'}\n",
+        encoding="utf-8",
+    )
+    recording = Console(record=True, width=400, file=io.StringIO())
+    argv = [*args, str(config_path)]
+    if args == ["--config"]:
+        argv.append(str(temp_spdx_file))
+
+    with patch("sbom_check.cli.console", recording):
+        result = CliRunner().invoke(main, argv)
+
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert result.exit_code == 3
+    assert "[/]" in recording.export_text()

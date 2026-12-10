@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from sbom_check.models import ValidationSeverity
 
 
 class ConfigMetadata(BaseModel):
@@ -164,12 +166,261 @@ class CustomRule(BaseModel):
     max_age_days: int | None = None
 
 
+class CompletenessCheckRule(BaseModel):
+    """Per-rule configuration for a Qualcomm completeness check.
+
+    Controls whether a given completeness rule (identified elsewhere by
+    ``rule_id``) is enabled, how loud its findings are reported, which
+    SPDX document versions it applies to, and whether it has an
+    approved implementation/mapping at all.
+    """
+
+    enabled: bool = True
+    severity: ValidationSeverity = ValidationSeverity.ERROR
+    spdx_versions: list[str] = Field(default_factory=lambda: ["2.3", "3.0.1"])
+    description: str | None = None
+    remediation: str | None = None
+    # Set False for a rule that is defined (has a rule_id and config entry)
+    # but has no implementation/approved mapping for the applicable
+    # document version. A rule with supported=False that is otherwise
+    # enabled and applicable to the document's spec version must produce
+    # RuleOutcome.UNSUPPORTED rather than being silently skipped: an
+    # unsupported-but-applicable rule fails closed so a document is never
+    # reported as complete when a required check never actually ran.
+    supported: bool = True
+
+    def applies_to_version(self, spec_version: str | None) -> bool:
+        """Check whether this rule applies to a given SPDX document version.
+
+        Args:
+            spec_version: The bare SPDX specification version of the
+                document being validated (e.g. ``"2.3"`` or ``"3.0.1"``),
+                or None if unknown.
+
+        Returns:
+            bool: True when ``spec_version`` is not None and is present
+            in ``spdx_versions``.
+        """
+        return spec_version is not None and spec_version in self.spdx_versions
+
+
 class ComplianceRequirementsConfig(BaseModel):
     """Configuration for compliance and quality requirements."""
 
     spdx_validation: SpdxValidationConfig = Field(default_factory=SpdxValidationConfig)
-    completeness_checks: dict[str, bool] = Field(default_factory=dict)
+    completeness_checks: dict[str, CompletenessCheckRule] = Field(default_factory=dict)
     quality_assurance: dict[str, bool] = Field(default_factory=dict)
+
+    @field_validator("completeness_checks", mode="before")
+    @classmethod
+    def _coerce_legacy_completeness_checks(cls, value: Any) -> Any:
+        """Coerce legacy boolean completeness-check entries to rule objects.
+
+        Existing configuration files in the wild use the legacy shape
+        ``{"require_x": true}``, where the value is a plain bool meaning
+        "enabled". This normalizes any bool value in the mapping to
+        ``{"enabled": <bool>}`` before standard validation runs, so legacy
+        config files keep loading unchanged. Only ``enabled`` counts as
+        set, so merging the entry over a profile's rule keeps that rule's
+        other fields. Non-bool values (e.g. already-structured dicts) pass
+        through untouched.
+
+        Args:
+            value: The raw ``completeness_checks`` mapping as parsed from
+                configuration input.
+
+        Returns:
+            Any: The mapping with any bool values replaced by
+            ``{"enabled": <bool>}`` mappings; non-dict input is
+            returned unchanged.
+        """
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[str, Any] = {}
+        for key, entry in value.items():
+            if isinstance(entry, bool):
+                coerced[key] = {"enabled": entry}
+            else:
+                coerced[key] = entry
+        return coerced
+
+
+def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
+    """Build the default Qualcomm SPDX 3.0.1 completeness check entries.
+
+    Each entry enables one SPDX 3.0.1 completeness rule from
+    ``docs/spdx3-completeness-matrix.md`` for the ``default`` profile,
+    with the severity that matrix's "Severity rationale" section (6)
+    proposes. Every entry is scoped to ``spdx_versions=["3.0.1"]`` only,
+    so these checks never apply to SPDX 2.3 documents and the existing
+    SPDX 2.3 default-profile behavior is unaffected.
+
+    Entries carry a vendor-facing ``description`` but no ``remediation``.
+    A configured remediation replaces the rule's own text for every
+    finding, and each rule's text is specific to the problem it found
+    (a dangling vs a wrong-type ``dataLicense``, a ``Tool`` listed under
+    ``createdBy``), so the shipped profile leaves it to the rules.
+
+    Returns:
+        dict[str, CompletenessCheckRule]: Mapping of the 21 implemented
+        ``spdx3_completeness.*`` rule ids to their enabled, supported
+        configuration. These rules and their default-on state are
+        proposed, awaiting owner approval; see the matrix's approval
+        record.
+    """
+
+    def _rule(
+        *, severity: ValidationSeverity, description: str
+    ) -> CompletenessCheckRule:
+        return CompletenessCheckRule(
+            enabled=True,
+            severity=severity,
+            spdx_versions=["3.0.1"],
+            supported=True,
+            description=description,
+        )
+
+    error = ValidationSeverity.ERROR
+    warning = ValidationSeverity.WARNING
+
+    return {
+        "spdx3_completeness.document_name": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must have a non-empty name identifying it."
+            ),
+        ),
+        "spdx3_completeness.document_identifier": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must have a globally unique identifier "
+                "(spdxId or @id) with no '#' fragment."
+            ),
+        ),
+        "spdx3_completeness.creation_timestamp": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must record when it was created, in "
+                "ISO-8601 UTC format."
+            ),
+        ),
+        "spdx3_completeness.creators": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must identify at least one creator "
+                "(organization, person, or software agent) that produced it."
+            ),
+        ),
+        "spdx3_completeness.spec_version": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must declare that it conforms to SPDX "
+                "specification version 3.0.1."
+            ),
+        ),
+        "spdx3_completeness.data_license": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must declare the license that applies to "
+                "the SBOM data itself."
+            ),
+        ),
+        "spdx3_completeness.package_name": _rule(
+            severity=error,
+            description="Every package in the SBOM must have a non-empty name.",
+        ),
+        "spdx3_completeness.package_identifier": _rule(
+            severity=error,
+            description=(
+                "Every package in the SBOM must have a unique identifier (spdxId or @id)."
+            ),
+        ),
+        "spdx3_completeness.package_version": _rule(
+            severity=error,
+            description="Every package in the SBOM must state its version.",
+        ),
+        "spdx3_completeness.package_download_location": _rule(
+            severity=error,
+            description=(
+                "Every package in the SBOM must state where it can be downloaded from."
+            ),
+        ),
+        "spdx3_completeness.package_supplier": _rule(
+            severity=error,
+            description=(
+                "Every package in the SBOM must identify the organization "
+                "or person that supplied it."
+            ),
+        ),
+        "spdx3_completeness.license_concluded": _rule(
+            severity=error,
+            description=(
+                "Every package in the SBOM must state the license your "
+                "organization concluded applies to it."
+            ),
+        ),
+        "spdx3_completeness.license_declared": _rule(
+            severity=error,
+            description=(
+                "Every package in the SBOM must state the license declared "
+                "by the package's authors or upstream source."
+            ),
+        ),
+        "spdx3_completeness.document_describes": _rule(
+            severity=error,
+            description=(
+                "The SBOM document must clearly state which package(s) it describes."
+            ),
+        ),
+        "spdx3_completeness.package_homepage": _rule(
+            severity=warning,
+            description=(
+                "Each package in the SBOM should state its homepage, when one exists."
+            ),
+        ),
+        "spdx3_completeness.copyright_text": _rule(
+            severity=warning,
+            description=("Each package in the SBOM should state its copyright notice."),
+        ),
+        "spdx3_completeness.package_cpe": _rule(
+            severity=warning,
+            description=(
+                "Any CPE identifier the SBOM declares for a package should "
+                "carry a non-empty value. Packages without a CPE entry are "
+                "not affected."
+            ),
+        ),
+        "spdx3_completeness.no_isolated_elements": _rule(
+            severity=warning,
+            description=(
+                "Every package, file and snippet in the SBOM should be "
+                "linked back to the document so nothing is orphaned."
+            ),
+        ),
+        "spdx3_completeness.dependency_relationships": _rule(
+            severity=warning,
+            description=(
+                "When the SBOM lists more than one package, it should state "
+                "how those packages relate (e.g. one contains or depends on "
+                "another)."
+            ),
+        ),
+        "spdx3_completeness.license_list_version": _rule(
+            severity=warning,
+            description=(
+                "Where a license expression states the SPDX license-list "
+                "version it was checked against, that version should be a "
+                "non-empty, properly formatted value."
+            ),
+        ),
+        "spdx3_completeness.package_verification_code": _rule(
+            severity=warning,
+            description=(
+                "Where a package states a 2.X-style verification code, that "
+                "code should carry a non-empty hash value."
+            ),
+        ),
+    }
 
 
 class ReportingConfig(BaseModel):
@@ -315,13 +566,26 @@ class SbomCheckConfig(BaseModel):
                     ],
                 ),
             ),
+            compliance_requirements=ComplianceRequirementsConfig(
+                completeness_checks=_default_spdx3_completeness_checks()
+            ),
         )
 
     def merge_with(self, other: SbomCheckConfig) -> SbomCheckConfig:
-        """Merge this configuration with another, with other taking precedence."""
+        """Merge this configuration with another, with other taking precedence.
+
+        A ``completeness_checks`` entry in ``other`` overrides only the
+        fields it sets. Overriding one field of a profile's rule keeps the
+        rule's other fields, such as its severity, instead of resetting them
+        to the model defaults.
+        """
         # This is a simplified merge - in practice, you'd want more sophisticated merging
         merged_dict = self.model_dump()
         other_dict = other.model_dump()
+        other_dict["compliance_requirements"]["completeness_checks"] = {
+            rule_id: rule.model_dump(exclude_unset=True)
+            for rule_id, rule in other.compliance_requirements.completeness_checks.items()
+        }
 
         # Simple recursive merge
         def merge_dicts(
