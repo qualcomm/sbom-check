@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sbom_check.config.loader import ConfigLoader
 from sbom_check.config.models import CompletenessCheckRule, SbomCheckConfig
 from sbom_check.models import ValidationSeverity
+from sbom_check.profile.rules_spdx3 import SPDX3_PENDING_DECISION_RULES, SPDX3_RULES
 
 
 def test_config_loader_initialization():
@@ -592,12 +593,51 @@ def test_validate_config_file_rejects_unknown_completeness_rule(tmp_path):
     is_valid, errors = ConfigLoader().validate_config_file(config_path)
 
     assert is_valid is False
-    assert len(errors) == 1
-    assert errors[0].startswith(
+    assert errors == [
         "Unknown completeness rule 'spdx3_completeness.package_supplierr'; "
         "check the rule ID for a typo. Every SPDX 3.0.1 document validated "
-        "with this configuration fails, with the rule reported as unsupported. "
+        "with this configuration fails, with the rule reported as unsupported.",
+        _KNOWN_RULES_LINE,
+    ]
+
+
+_KNOWN_RULES_LINE = (
+    "Known SPDX 3.0.1 rules: "
+    + ", ".join(sorted(rule.rule_id for rule in SPDX3_RULES))
+    + ". Pending a decision: "
+    + ", ".join(sorted(SPDX3_PENDING_DECISION_RULES))
+    + "."
+)
+
+
+def test_validate_config_file_lists_known_rules_once(tmp_path):
+    """Several unknown IDs get one line each, then one list of known IDs,
+    pending ones included; pending IDs themselves are not unknown."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "metadata:\n"
+        "  name: Typos\n"
+        "  version: '1.0'\n"
+        "compliance_requirements:\n"
+        "  completeness_checks:\n"
+        "    spdx3_completeness.package_namee: true\n"
+        "    spdx3_completeness.package_purl: true\n"
+        "    spdx3_completeness.copyright: true\n"
+        "    spdx3_completeness.package_supplierr: true\n",
+        encoding="utf-8",
     )
+
+    is_valid, errors = ConfigLoader().validate_config_file(config_path)
+
+    assert is_valid is False
+    assert [error.split("'")[1] for error in errors[:-1]] == [
+        "spdx3_completeness.copyright",
+        "spdx3_completeness.package_namee",
+        "spdx3_completeness.package_supplierr",
+    ]
+    assert errors[-1] == _KNOWN_RULES_LINE
+    assert "spdx3_completeness.package_purl" in errors[-1]
+    assert sum("Known SPDX 3.0.1 rules" in error for error in errors) == 1
 
 
 def test_validate_config_file_accepts_legacy_completeness_keys(tmp_path):

@@ -28,9 +28,11 @@ def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
         config: The loaded configuration to inspect.
 
     Returns:
-        list[str]: One message per unrecognised rule ID, empty when all
-        keys are known. Legacy boolean-style keys that predate the rule
-        registry are not reported, since they were never executed.
+        list[str]: One message per unrecognised rule ID, followed by one
+        line listing the recognised rule IDs, implemented and pending a
+        decision; empty when all keys are known. Legacy boolean-style
+        keys that predate the rule registry are not reported, since they
+        were never executed.
     """
     known = {rule.rule_id for rule in SPDX3_RULES}
     pending = set(SPDX3_PENDING_DECISION_RULES)
@@ -40,12 +42,17 @@ def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
         for key in configured - known - pending
         if key.startswith("spdx3_completeness.")
     )
+    if not unknown:
+        return []
     return [
-        f"Unknown completeness rule '{key}'; check the rule ID for a typo. "
-        "Every SPDX 3.0.1 document validated with this configuration fails, "
-        "with the rule reported as unsupported. "
-        f"Known SPDX 3.0.1 rules: {', '.join(sorted(known))}"
-        for key in unknown
+        *(
+            f"Unknown completeness rule '{key}'; check the rule ID for a typo. "
+            "Every SPDX 3.0.1 document validated with this configuration "
+            "fails, with the rule reported as unsupported."
+            for key in unknown
+        ),
+        f"Known SPDX 3.0.1 rules: {', '.join(sorted(known))}."
+        + (f" Pending a decision: {', '.join(sorted(pending))}." if pending else ""),
     ]
 
 
