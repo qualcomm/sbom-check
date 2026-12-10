@@ -1523,6 +1523,81 @@ class TestIsolatedElementsFollowEdgesBothWays:
         assert self._isolated(doc) == []
 
 
+class TestDefaultProfileKeepsRuleRemediation:
+    """Under the default profile, findings carry the rule's own remediation."""
+
+    TOOL = "https://qualcomm.example/spdx/tool/generator"
+
+    def _data_license(self, value: str) -> dict[str, Any]:
+        doc = _copy(COMPLETE_DOC)
+        _element(doc, "SpdxDocument")["dataLicense"] = value
+        return doc
+
+    def _tool_creator(self) -> dict[str, Any]:
+        doc = _copy(COMPLETE_DOC)
+        doc["@graph"].append(
+            {
+                "type": "Tool",
+                "spdxId": self.TOOL,
+                "creationInfo": "_:creationInfo",
+                "name": "generator",
+            }
+        )
+        _element(doc, "CreationInfo")["createdBy"] = [self.TOOL]
+        return doc
+
+    def _default_profile_remediations(
+        self, doc: dict[str, Any], rule_id: str
+    ) -> list[str | None]:
+        registry = ProfileRuleRegistry()
+        register_spdx3_rules(registry)
+        messages, _ = registry.run(doc, _context())
+        return [m.remediation for m in messages if m.rule_id == rule_id]
+
+    @pytest.mark.parametrize(
+        ("rule", "case"),
+        [
+            (DataLicenseRule(), "not an iri"),
+            (DataLicenseRule(), "https://qualcomm.example/spdx/missing"),
+            (DataLicenseRule(), AGENT_ID),
+            (CreatorsRule(), None),
+        ],
+        ids=["malformed", "dangling", "wrong-type", "tool-as-creator"],
+    )
+    def test_rule_remediation_is_not_replaced(
+        self, rule: Any, case: str | None
+    ) -> None:
+        """The default profile shows the remediation the rule produced."""
+        doc = self._tool_creator() if case is None else self._data_license(case)
+        own = [m.remediation for m in rule.evaluate(doc, _context())]
+
+        assert len(own) == 1
+        assert self._default_profile_remediations(doc, rule.rule_id) == own
+
+    def test_data_license_problems_get_distinct_remediations(self) -> None:
+        """Malformed, dangling and wrong-type dataLicense are told apart."""
+        remediations = {
+            remediation
+            for value in (
+                "not an iri",
+                "https://qualcomm.example/spdx/missing",
+                AGENT_ID,
+            )
+            for remediation in self._default_profile_remediations(
+                self._data_license(value), DataLicenseRule.rule_id
+            )
+        }
+        assert len(remediations) == 3
+
+    def test_tool_as_creator_remediation_points_at_created_using(self) -> None:
+        """A Tool under createdBy is told to move to createdUsing."""
+        (remediation,) = self._default_profile_remediations(
+            self._tool_creator(), CreatorsRule.rule_id
+        )
+        assert remediation is not None
+        assert "createdUsing" in remediation
+
+
 class TestLicenseListVersionFullMatch:
     """license_list_version must match the whole value."""
 

@@ -96,7 +96,7 @@ active rules.
 | `severity` | `ERROR` | `ERROR`, `WARNING`, or `INFO`. Overrides whatever the rule itself reports. |
 | `spdx_versions` | `["2.3", "3.0.1"]` | Specification versions the rule applies to, as bare versions. |
 | `description` | unset | Vendor-facing description of the requirement. |
-| `remediation` | unset | Vendor-facing fix instruction. When set, it replaces the rule's built-in remediation text. |
+| `remediation` | unset | Vendor-facing fix instruction. When set, it replaces the rule's built-in remediation text. The `default` profile leaves it unset on every rule, so a finding's remediation is the rule's own text for the specific problem found, such as a dangling or a wrong-type `dataLicense`. |
 | `supported` | `true` | Set `false` for a requirement with no approved mapping. Reports `unsupported` and **blocks**. |
 
 ### Merging keeps your overrides narrow
@@ -111,7 +111,7 @@ metadata:
 compliance_requirements:
   completeness_checks:
     # Stays a WARNING scoped to 3.0.1, with the profile's description and
-    # remediation; only `enabled` is set.
+    # the rule's own remediation; only `enabled` is set.
     spdx3_completeness.copyright_text: true
     # Only the remediation text changes.
     spdx3_completeness.package_cpe: {remediation: "Add the vendor CPE."}

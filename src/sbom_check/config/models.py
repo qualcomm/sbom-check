@@ -255,6 +255,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
     so these checks never apply to SPDX 2.3 documents and the existing
     SPDX 2.3 default-profile behavior is unaffected.
 
+    Entries carry a vendor-facing ``description`` but no ``remediation``.
+    A configured remediation replaces the rule's own text for every
+    finding, and each rule's text is specific to the problem it found
+    (a dangling vs a wrong-type ``dataLicense``, a ``Tool`` listed under
+    ``createdBy``), so the shipped profile leaves it to the rules.
+
     Returns:
         dict[str, CompletenessCheckRule]: Mapping of the 21 implemented
         ``spdx3_completeness.*`` rule ids to their enabled, supported
@@ -264,7 +270,7 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
     """
 
     def _rule(
-        *, severity: ValidationSeverity, description: str, remediation: str
+        *, severity: ValidationSeverity, description: str
     ) -> CompletenessCheckRule:
         return CompletenessCheckRule(
             enabled=True,
@@ -272,7 +278,6 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
             spdx_versions=["3.0.1"],
             supported=True,
             description=description,
-            remediation=remediation,
         )
 
     error = ValidationSeverity.ERROR
@@ -284,20 +289,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
             description=(
                 "The SBOM document must have a non-empty name identifying it."
             ),
-            remediation=(
-                "Set a clear, non-empty name on the SPDX document when you "
-                "generate the SBOM."
-            ),
         ),
         "spdx3_completeness.document_identifier": _rule(
             severity=error,
             description=(
                 "The SBOM document must have a globally unique identifier "
                 "(spdxId or @id) with no '#' fragment."
-            ),
-            remediation=(
-                "Make sure your SBOM tooling assigns the document a unique, "
-                "fragment-free identifier before you deliver it."
             ),
         ),
         "spdx3_completeness.creation_timestamp": _rule(
@@ -306,21 +303,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "The SBOM document must record when it was created, in "
                 "ISO-8601 UTC format."
             ),
-            remediation=(
-                "Confirm your SBOM tooling stamps a valid creation date/time "
-                "(UTC) on every document you deliver."
-            ),
         ),
         "spdx3_completeness.creators": _rule(
             severity=error,
             description=(
                 "The SBOM document must identify at least one creator "
                 "(organization, person, or software agent) that produced it."
-            ),
-            remediation=(
-                "Make sure the organization, person, or software agent that "
-                "generated the SBOM is recorded as a creator before you "
-                "deliver it."
             ),
         ),
         "spdx3_completeness.spec_version": _rule(
@@ -329,10 +317,6 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "The SBOM document must declare that it conforms to SPDX "
                 "specification version 3.0.1."
             ),
-            remediation=(
-                "Confirm your SBOM generation tooling is configured to emit "
-                "SPDX 3.0.1 and declares that version explicitly."
-            ),
         ),
         "spdx3_completeness.data_license": _rule(
             severity=error,
@@ -340,43 +324,25 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "The SBOM document must declare the license that applies to "
                 "the SBOM data itself."
             ),
-            remediation=(
-                "Make sure your SBOM tooling sets a data license on the "
-                "document before delivery."
-            ),
         ),
         "spdx3_completeness.package_name": _rule(
             severity=error,
             description="Every package in the SBOM must have a non-empty name.",
-            remediation=(
-                "Provide a clear name for every package you include in the SBOM."
-            ),
         ),
         "spdx3_completeness.package_identifier": _rule(
             severity=error,
             description=(
                 "Every package in the SBOM must have a unique identifier (spdxId or @id)."
             ),
-            remediation=(
-                "Make sure every package you list has a unique identifier "
-                "assigned by your SBOM tooling."
-            ),
         ),
         "spdx3_completeness.package_version": _rule(
             severity=error,
             description="Every package in the SBOM must state its version.",
-            remediation=(
-                "Record the exact version of every package you deliver in the SBOM."
-            ),
         ),
         "spdx3_completeness.package_download_location": _rule(
             severity=error,
             description=(
                 "Every package in the SBOM must state where it can be downloaded from."
-            ),
-            remediation=(
-                "Provide a working download location (or explicitly state "
-                "none exists) for every package you deliver."
             ),
         ),
         "spdx3_completeness.package_supplier": _rule(
@@ -385,20 +351,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "Every package in the SBOM must identify the organization "
                 "or person that supplied it."
             ),
-            remediation=(
-                "Identify your organization (or the upstream supplier) as "
-                "the supplier of every package you deliver."
-            ),
         ),
         "spdx3_completeness.license_concluded": _rule(
             severity=error,
             description=(
                 "Every package in the SBOM must state the license your "
                 "organization concluded applies to it."
-            ),
-            remediation=(
-                "Record the license your organization has determined "
-                "applies to every package you deliver."
             ),
         ),
         "spdx3_completeness.license_declared": _rule(
@@ -407,19 +365,11 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "Every package in the SBOM must state the license declared "
                 "by the package's authors or upstream source."
             ),
-            remediation=(
-                "Record the license declared by the package's own authors "
-                "or upstream source for every package you deliver."
-            ),
         ),
         "spdx3_completeness.document_describes": _rule(
             severity=error,
             description=(
                 "The SBOM document must clearly state which package(s) it describes."
-            ),
-            remediation=(
-                "Make sure the SBOM explicitly links the document to the "
-                "package(s) it covers before you deliver it."
             ),
         ),
         "spdx3_completeness.package_homepage": _rule(
@@ -427,18 +377,10 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
             description=(
                 "Each package in the SBOM should state its homepage, when one exists."
             ),
-            remediation=(
-                "Where a package has a public homepage, include it in the "
-                "SBOM for easier reference."
-            ),
         ),
         "spdx3_completeness.copyright_text": _rule(
             severity=warning,
             description=("Each package in the SBOM should state its copyright notice."),
-            remediation=(
-                "Include the copyright notice for each package you deliver, "
-                "where it is known."
-            ),
         ),
         "spdx3_completeness.package_cpe": _rule(
             severity=warning,
@@ -447,20 +389,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "carry a non-empty value. Packages without a CPE entry are "
                 "not affected."
             ),
-            remediation=(
-                "Give every declared CPE identifier a value, or remove the empty entry."
-            ),
         ),
         "spdx3_completeness.no_isolated_elements": _rule(
             severity=warning,
             description=(
                 "Every package, file and snippet in the SBOM should be "
                 "linked back to the document so nothing is orphaned."
-            ),
-            remediation=(
-                "Make sure every package, file and snippet you include is connected "
-                "to the document, not left disconnected from the rest of the "
-                "SBOM."
             ),
         ),
         "spdx3_completeness.dependency_relationships": _rule(
@@ -470,10 +404,6 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "how those packages relate (e.g. one contains or depends on "
                 "another)."
             ),
-            remediation=(
-                "Add containment or dependency relationships between the "
-                "packages you deliver so readers can see how they relate."
-            ),
         ),
         "spdx3_completeness.license_list_version": _rule(
             severity=warning,
@@ -482,20 +412,12 @@ def _default_spdx3_completeness_checks() -> dict[str, CompletenessCheckRule]:
                 "version it was checked against, that version should be a "
                 "non-empty, properly formatted value."
             ),
-            remediation=(
-                "If you record a license-list version on a license "
-                "expression, format it as a semantic version, e.g. '3.25.0'."
-            ),
         ),
         "spdx3_completeness.package_verification_code": _rule(
             severity=warning,
             description=(
                 "Where a package states a 2.X-style verification code, that "
                 "code should carry a non-empty hash value."
-            ),
-            remediation=(
-                "If you include a package verification code, make sure it "
-                "carries a non-empty hash value, or remove the malformed entry."
             ),
         ),
     }

@@ -364,9 +364,10 @@ def test_default_spdx3_completeness_checks_error_and_warning_sets_match_matrix()
     assert expected_error | expected_warning == set(checks.keys())
 
 
-def test_default_spdx3_completeness_checks_have_description_and_remediation():
+def test_default_spdx3_completeness_checks_have_description_and_no_remediation():
     """Every default SPDX 3.0.1 completeness entry carries supplier-facing
-    description and remediation text."""
+    description text and leaves remediation to the rule, so the rule's
+    case-specific remediation is not replaced."""
     config = SbomCheckConfig.create_default()
     checks = config.compliance_requirements.completeness_checks
 
@@ -374,8 +375,7 @@ def test_default_spdx3_completeness_checks_have_description_and_remediation():
     for rule_id, rule in checks.items():
         assert rule.description, rule_id
         assert rule.description.strip(), rule_id
-        assert rule.remediation, rule_id
-        assert rule.remediation.strip(), rule_id
+        assert rule.remediation is None, rule_id
 
 
 def test_create_basic_spdx_has_no_completeness_checks():
