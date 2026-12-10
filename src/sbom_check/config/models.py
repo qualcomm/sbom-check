@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class ConfigMetadata(BaseModel):
@@ -172,6 +176,116 @@ class ComplianceRequirementsConfig(BaseModel):
     quality_assurance: dict[str, bool] = Field(default_factory=dict)
 
 
+CheckSeverity = Literal["ERROR", "WARNING", "INFO", "OFF"]
+
+CYCLONEDX_CHECKS = (
+    "missing_document_field",
+    "missing_component_field",
+    "no_components",
+    "missing_dependency_graph",
+    "invalid_purl",
+    "unrecognized_purl_type",
+    "below_minimum_spec_version",
+)
+
+
+# Read-only. Each config gets its own copy through
+# _default_cyclonedx_severities(); severity() reads this mapping directly.
+_DEFAULT_CYCLONEDX_SEVERITIES: Mapping[str, CheckSeverity] = MappingProxyType(
+    {
+        "missing_document_field": "ERROR",
+        "missing_component_field": "ERROR",
+        "no_components": "ERROR",
+        "missing_dependency_graph": "ERROR",
+        "invalid_purl": "ERROR",
+        "unrecognized_purl_type": "INFO",
+        "below_minimum_spec_version": "ERROR",
+    }
+)
+
+
+def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
+    return dict(_DEFAULT_CYCLONEDX_SEVERITIES)
+
+
+class CycloneDXRequirementsConfig(BaseModel):
+    """Completeness profile applied to CycloneDX documents.
+
+    Field lists use dot notation relative to the document or component.
+    ``severities`` maps each check in ``CYCLONEDX_CHECKS`` to a severity, or
+    to ``"OFF"`` to disable it. Severities are case-insensitive, and
+    ``false`` (what YAML makes of an unquoted ``OFF``) means ``"OFF"``.
+    Overrides only need to list the checks they change; unlisted checks keep
+    the profile default.
+    """
+
+    minimum_spec_version: str = "1.3"
+    document_required_fields: list[str] = Field(
+        default_factory=lambda: [
+            "serialNumber",
+            "version",
+            "metadata.timestamp",
+            "metadata.tools",
+        ]
+    )
+    component_required_fields: list[str] = Field(
+        default_factory=lambda: [
+            "name",
+            "version",
+            "supplier.name",
+            "purl",
+            "bom-ref",
+            "type",
+        ]
+    )
+    severities: dict[str, CheckSeverity] = Field(
+        default_factory=_default_cyclonedx_severities
+    )
+
+    @field_validator("minimum_spec_version")
+    @classmethod
+    def _check_version(cls, value: str) -> str:
+        major, dot, minor = value.partition(".")
+        if not (dot and major.isdigit() and minor.isdigit()):
+            raise ValueError(
+                f"minimum_spec_version must look like '1.4', got {value!r}"
+            )
+        return value
+
+    @field_validator("severities", mode="before")
+    @classmethod
+    def _normalize_severities(cls, value: Any) -> Any:
+        # YAML 1.1 reads an unquoted OFF (or off, no, false) as false.
+        if not isinstance(value, dict):
+            return value
+        return {
+            check: "OFF"
+            if severity is False
+            else severity.upper()
+            if isinstance(severity, str)
+            else severity
+            for check, severity in value.items()
+        }
+
+    @field_validator("severities")
+    @classmethod
+    def _check_severity_keys(
+        cls, value: dict[str, CheckSeverity]
+    ) -> dict[str, CheckSeverity]:
+        if unknown := set(value) - set(CYCLONEDX_CHECKS):
+            raise ValueError(
+                f"Unknown CycloneDX check(s) {sorted(unknown)}; "
+                f"valid checks are {list(CYCLONEDX_CHECKS)}"
+            )
+        return value
+
+    def severity(self, check: str) -> CheckSeverity:
+        """Return the configured severity for a check, or its default."""
+        if check in self.severities:
+            return self.severities[check]
+        return _DEFAULT_CYCLONEDX_SEVERITIES[check]
+
+
 class ReportingConfig(BaseModel):
     """Configuration for reporting and output."""
 
@@ -205,6 +319,8 @@ class SbomCheckConfig(BaseModel):
         default_factory=ComplianceRequirementsConfig
     )
     custom_rules: list[CustomRule] = Field(default_factory=list)
+    # None means CycloneDX documents get structural and semantic checks only.
+    cyclonedx_requirements: CycloneDXRequirementsConfig | None = None
     error_messages: dict[str, str] = Field(default_factory=dict)
     reporting: ReportingConfig = Field(default_factory=ReportingConfig)
 
@@ -227,9 +343,13 @@ class SbomCheckConfig(BaseModel):
             metadata=ConfigMetadata(
                 name="Default SBOM Requirements",
                 version="1.0",
-                description="Comprehensive SBOM validation with enterprise requirements",
+                description=(
+                    "Comprehensive SBOM validation with enterprise requirements "
+                    "for SPDX 2.3 and the Qualcomm CycloneDX completeness profile"
+                ),
                 reference_url="https://spdx.github.io/spdx-spec/v2.3/",
             ),
+            cyclonedx_requirements=CycloneDXRequirementsConfig(),
             spdx_validation=SpdxValidationConfig(
                 enable_schema_validation=True,
                 enable_semantic_validation=True,
@@ -317,27 +437,57 @@ class SbomCheckConfig(BaseModel):
             ),
         )
 
-    def merge_with(self, other: SbomCheckConfig) -> SbomCheckConfig:
-        """Merge this configuration with another, with other taking precedence."""
-        # This is a simplified merge - in practice, you'd want more sophisticated merging
-        merged_dict = self.model_dump()
-        other_dict = other.model_dump()
+    @classmethod
+    def create_qualcomm_cyclonedx(cls) -> SbomCheckConfig:
+        """Qualcomm CycloneDX completeness with basic SPDX validation only."""
+        return cls(
+            metadata=ConfigMetadata(
+                name="Qualcomm CycloneDX Completeness",
+                version="1.0",
+                description=(
+                    "Qualcomm CycloneDX completeness profile; SPDX documents "
+                    "get basic SPDX 2.3 validation only"
+                ),
+                reference_url="https://cyclonedx.org/specification/overview/",
+            ),
+            cyclonedx_requirements=CycloneDXRequirementsConfig(),
+        )
 
-        # Simple recursive merge
+    def merge_with(self, other: SbomCheckConfig) -> SbomCheckConfig:
+        """Merge this configuration with another, with other taking precedence.
+
+        Only the settings ``other`` actually sets are applied; everything else
+        keeps this configuration's value. Settings sections merge key by key
+        and lists replace the base list. Each ``field_validation`` entry is one
+        rule, so an overriding entry replaces the base rule for that field as a
+        whole instead of being merged into it.
+        """
+        merged_dict = self.model_dump()
+        # Dumping the override's defaults too would let a partial vendor file
+        # silently erase every list the base profile defines.
+        other_dict = other.model_dump(exclude_unset=True)
+
         def merge_dicts(
             base: dict[str, Any], override: dict[str, Any]
         ) -> dict[str, Any]:
             result = base.copy()
             for key, value in override.items():
-                if (
+                if not (
                     key in result
                     and isinstance(result[key], dict)
                     and isinstance(value, dict)
                 ):
-                    result[key] = merge_dicts(result[key], value)
-                else:
                     result[key] = value
+                elif key in _RULE_MAPS:
+                    result[key] = {**result[key], **value}
+                else:
+                    result[key] = merge_dicts(result[key], value)
             return result
 
         merged = merge_dicts(merged_dict, other_dict)
         return SbomCheckConfig.model_validate(merged)
+
+
+# Mappings whose values are whole rules: merge_with() replaces each entry
+# rather than merging it field by field.
+_RULE_MAPS = frozenset({"field_validation"})

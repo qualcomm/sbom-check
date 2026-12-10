@@ -154,3 +154,85 @@ def test_load_with_profile_and_overrides():
 
     assert config.metadata.name == "Basic SPDX 2.3 Compliance"
     assert config.spdx_validation.require_zero_validation_warnings is True
+
+
+def _load_default_with(tmp_path, body):
+    override = tmp_path / "override.yaml"
+    override.write_text("metadata: {name: Override, version: '1'}\n" + body)
+    return ConfigLoader().load_with_profile("default", override)
+
+
+def test_override_field_validation_entry_replaces_the_whole_rule(tmp_path):
+    """An overriding rule does not inherit the base rule's other settings."""
+    config = _load_default_with(
+        tmp_path,
+        "document_requirements:\n"
+        "  field_validation:\n"
+        "    spdxVersion: {exact_value: SPDX-2.2}\n",
+    )
+
+    rules = config.document_requirements.field_validation
+    assert rules["spdxVersion"].model_dump(exclude_defaults=True) == {
+        "exact_value": "SPDX-2.2"
+    }
+    assert set(rules) == {
+        "spdxVersion",
+        "dataLicense",
+        "SPDXID",
+        "documentNamespace",
+        "creationInfo.created",
+    }
+    assert rules["dataLicense"].error_message == (
+        "Data license SHALL be exactly 'CC0-1.0'"
+    )
+
+
+def test_override_field_validation_adds_rules_and_keeps_the_rest(tmp_path):
+    config = _load_default_with(
+        tmp_path,
+        "document_requirements:\n"
+        "  field_validation:\n"
+        "    name: {required: true}\n"
+        "package_requirements:\n"
+        "  field_validation:\n"
+        "    versionInfo: {pattern: '^[0-9]'}\n",
+    )
+
+    default = SbomCheckConfig.create_default()
+    rules = config.document_requirements.field_validation
+    assert set(rules) == {*default.document_requirements.field_validation, "name"}
+    assert (
+        rules["spdxVersion"]
+        == default.document_requirements.field_validation["spdxVersion"]
+    )
+    assert {
+        key: rule.model_dump(exclude_defaults=True)
+        for key, rule in config.package_requirements.field_validation.items()
+    } == {"versionInfo": {"pattern": "^[0-9]"}}
+
+
+def test_override_of_nested_settings_keeps_unlisted_settings(tmp_path):
+    config = _load_default_with(
+        tmp_path,
+        "document_requirements: {required_fields: [name]}\n"
+        "package_requirements:\n"
+        "  build_tools: {require_build_tools: false}\n",
+    )
+
+    default = SbomCheckConfig.create_default()
+    assert config.document_requirements.required_fields == ["name"]
+    assert (
+        config.document_requirements.field_validation
+        == default.document_requirements.field_validation
+    )
+    assert config.package_requirements.build_tools.require_build_tools is False
+    assert config.package_requirements.build_tools.examples == [
+        "GCC",
+        "Clang",
+        "Maven",
+        "CMake",
+    ]
+    assert (
+        config.package_requirements.required_fields
+        == default.package_requirements.required_fields
+    )

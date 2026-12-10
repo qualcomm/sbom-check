@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING, Any
 from warnings import warn
 
 from sbom_check.config.loader import ConfigLoader
+from sbom_check.cyclonedx_profile import (
+    validate_cyclonedx_completeness,
+    version_tuple,
+)
 from sbom_check.detection import (
+    LEGACY_CYCLONEDX_FLOOR,
     UnsupportedDocumentError,
     detect_document,
 )
@@ -27,7 +32,7 @@ from spdx_validator.engine import ValidationEngine
 from spdx_validator.models import DEFAULT_FILES_ANALYZED
 
 if TYPE_CHECKING:
-    from sbom_check.config.models import SbomCheckConfig
+    from sbom_check.config.models import CycloneDXRequirementsConfig, SbomCheckConfig
     from sbom_validator.engine import ValidatorEngine
 
 
@@ -195,22 +200,45 @@ class SbomCheckEngine:
         except UnsupportedDocumentError as error:
             return self._unsupported_result(error, file_path=file_path)
 
+        if (
+            detected.format is DocumentFormat.CYCLONEDX
+            and self.config.cyclonedx_requirements is None
+            and detected.spec_version is not None
+            and version_tuple(detected.spec_version)
+            < version_tuple(LEGACY_CYCLONEDX_FLOOR)
+        ):
+            # Without a CycloneDX profile there is no configured floor or
+            # severity, so keep the long-standing hard minimum.
+            return self._early_failure_result(
+                f"CycloneDX {detected.spec_version} is accepted only by a "
+                "profile with a cyclonedx_requirements section; profiles "
+                "without one, such as this one, require CycloneDX "
+                f"{LEGACY_CYCLONEDX_FLOOR} or newer.",
+                rule_id="unsupported_version",
+                file_path=file_path,
+                document_format=detected.format,
+                spec_version=detected.spec_version,
+                profile_name=self.config.metadata.name,
+            )
+
         selected_engine = (
             self.engine
             if self._engine_override is not None or self._validator_class is not None
             else self._get_engine(detected.validator_class)
         )
-        profile_applicable = detected.format is DocumentFormat.SPDX
-
         # Run the selected format engine.
         core_result = selected_engine.validate_dict(sbom_data)
 
-        # The completeness profile is SPDX-specific.
-        profile_result = (
-            self._validate_profile_requirements(sbom_data)
-            if profile_applicable
-            else None
-        )
+        profile_result: SbomCheckResult | None = None
+        if detected.format is DocumentFormat.SPDX:
+            profile_result = self._validate_profile_requirements(sbom_data)
+        elif (
+            detected.format is DocumentFormat.CYCLONEDX
+            and self.config.cyclonedx_requirements is not None
+        ):
+            profile_result = self._validate_cyclonedx_profile(
+                sbom_data, self.config.cyclonedx_requirements
+            )
 
         # Combine results
         combined_result = SbomCheckResult.combine(
@@ -234,9 +262,19 @@ class SbomCheckEngine:
 
     @staticmethod
     def _early_failure_result(
-        message: str, *, rule_id: str, file_path: str | None = None
+        message: str,
+        *,
+        rule_id: str,
+        file_path: str | None = None,
+        document_format: DocumentFormat = DocumentFormat.UNKNOWN,
+        spec_version: str | None = None,
+        profile_name: str | None = None,
     ) -> SbomCheckResult:
-        """Create a format-neutral result for failures before validation."""
+        """Create a result for failures before validation.
+
+        The result is format-neutral unless the caller passes the detected
+        ``document_format``, ``spec_version`` and the rejecting ``profile_name``.
+        """
         return SbomCheckResult(
             overall_valid=False,
             spdx_valid=None,
@@ -251,11 +289,34 @@ class SbomCheckEngine:
                 )
             ],
             summary=ValidationSummary(errors=1, failed_rules=1),
-            profile_name=None,
+            profile_name=profile_name,
             file_path=file_path,
-            document_format=DocumentFormat.UNKNOWN,
-            spec_version=None,
+            document_format=document_format,
+            spec_version=spec_version,
         )
+
+    def _validate_cyclonedx_profile(
+        self, sbom_data: dict[str, Any], requirements: CycloneDXRequirementsConfig
+    ) -> SbomCheckResult:
+        """Run the CycloneDX completeness profile."""
+        result = SbomCheckResult(
+            overall_valid=True,
+            spdx_valid=None,
+            profile_valid=True,
+            profile_name=self.config.metadata.name,
+        )
+        for finding in validate_cyclonedx_completeness(sbom_data, requirements):
+            result.add_message(
+                finding.severity,
+                finding.message,
+                rule_id=finding.rule_id,
+                field_path=finding.field_path,
+                section_reference=finding.section_reference,
+                found_value=finding.found_value,
+                expected_value=finding.expected_value,
+                remediation=finding.remediation,
+            )
+        return result
 
     def _validate_profile_requirements(
         self, sbom_data: dict[str, Any]
