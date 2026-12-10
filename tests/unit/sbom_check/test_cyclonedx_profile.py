@@ -17,6 +17,7 @@ from cyclone_validator import SemanticValidator
 from sbom_check.cli import main
 from sbom_check.config.loader import ConfigLoader
 from sbom_check.config.models import (
+    _DEFAULT_CYCLONEDX_SEVERITIES,
     CYCLONEDX_CHECKS,
     CycloneDXRequirementsConfig,
     SbomCheckConfig,
@@ -706,6 +707,31 @@ def test_default_document_fields_omit_fields_detection_requires() -> None:
         "metadata.timestamp",
         "metadata.tools",
     ]
+
+
+def test_partial_severities_fall_back_to_defaults() -> None:
+    cdx = CycloneDXRequirementsConfig(severities={"no_components": "OFF"})
+
+    assert {check: cdx.severity(check) for check in CYCLONEDX_CHECKS} == {
+        "missing_document_field": "ERROR",
+        "missing_component_field": "ERROR",
+        "no_components": "OFF",
+        "missing_dependency_graph": "ERROR",
+        "invalid_purl": "ERROR",
+        "unrecognized_purl_type": "INFO",
+        "below_minimum_spec_version": "ERROR",
+    }
+
+
+def test_changing_one_configs_severities_leaves_the_defaults_alone() -> None:
+    changed = CycloneDXRequirementsConfig()
+    changed.severities["invalid_purl"] = "OFF"
+    partial = CycloneDXRequirementsConfig(severities={})
+
+    assert CycloneDXRequirementsConfig().severities["invalid_purl"] == "ERROR"
+    assert partial.severity("invalid_purl") == "ERROR"
+    with pytest.raises(TypeError):
+        _DEFAULT_CYCLONEDX_SEVERITIES["invalid_purl"] = "OFF"  # type: ignore[index]
 
 
 def test_unknown_severity_key_is_rejected() -> None:

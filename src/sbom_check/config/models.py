@@ -5,9 +5,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class ConfigMetadata(BaseModel):
@@ -185,8 +189,10 @@ CYCLONEDX_CHECKS = (
 )
 
 
-def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
-    return {
+# Read-only. Each config gets its own copy through
+# _default_cyclonedx_severities(); severity() reads this mapping directly.
+_DEFAULT_CYCLONEDX_SEVERITIES: Mapping[str, CheckSeverity] = MappingProxyType(
+    {
         "missing_document_field": "ERROR",
         "missing_component_field": "ERROR",
         "no_components": "ERROR",
@@ -195,6 +201,11 @@ def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
         "unrecognized_purl_type": "INFO",
         "below_minimum_spec_version": "ERROR",
     }
+)
+
+
+def _default_cyclonedx_severities() -> dict[str, CheckSeverity]:
+    return dict(_DEFAULT_CYCLONEDX_SEVERITIES)
 
 
 class CycloneDXRequirementsConfig(BaseModel):
@@ -272,7 +283,7 @@ class CycloneDXRequirementsConfig(BaseModel):
         """Return the configured severity for a check, or its default."""
         if check in self.severities:
             return self.severities[check]
-        return _default_cyclonedx_severities()[check]
+        return _DEFAULT_CYCLONEDX_SEVERITIES[check]
 
 
 class ReportingConfig(BaseModel):
