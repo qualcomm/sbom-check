@@ -22,6 +22,7 @@ from sbom_check.models import (
     ProfileStatus,
     RuleOutcome,
     SbomCheckResult,
+    ValidationMessage,
     ValidationSeverity,
 )
 from sbom_check.profile.rules_spdx3 import (
@@ -1034,6 +1035,30 @@ def test_spdx3_profile_findings_carry_element_paths_and_remediation():
     for message in result.messages:
         assert message.field_path
         assert message.remediation
+
+
+@pytest.mark.usefixtures("stub_spdx3_core")
+def test_spdx3_profile_messages_keep_every_field():
+    """Copying profile findings into the result drops none of their fields."""
+    finding = ValidationMessage(
+        severity=ValidationSeverity.WARNING,
+        message="stub finding",
+        rule_id="spdx3_completeness.package_name",
+        field_path="https://qualcomm.example/spdx/pkg/libwidget",
+        json_path="$['@graph'][3].name",
+        affected_element="https://qualcomm.example/spdx/pkg/libwidget",
+        section_reference="Package & component metadata",
+        found_value="",
+        expected_value="a non-empty name",
+        remediation="Set name on the package.",
+    )
+    engine = SbomCheckEngine()
+
+    with patch.object(engine._spdx3_registry, "run", return_value=([finding], [])):
+        result = engine.validate_dict(_spdx3_document())
+
+    profile_messages = [m for m in result.messages if m.message == "stub finding"]
+    assert profile_messages == [finding]
 
 
 @pytest.mark.usefixtures("stub_spdx3_core")

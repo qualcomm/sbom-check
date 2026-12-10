@@ -279,6 +279,8 @@ class SbomCheckEngine:
                 found_value=message.found_value,
                 expected_value=message.expected_value,
                 remediation=message.remediation,
+                affected_element=message.affected_element,
+                json_path=message.json_path,
             )
 
         return result, coverage
