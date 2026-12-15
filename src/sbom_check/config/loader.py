@@ -13,6 +13,47 @@ from typing import Any
 import yaml
 
 from sbom_check.config.models import SbomCheckConfig
+from sbom_check.profile.rules_spdx3 import SPDX3_PENDING_DECISION_RULES, SPDX3_RULES
+
+
+def _unknown_completeness_rule_errors(config: SbomCheckConfig) -> list[str]:
+    """Report completeness-check keys that match no registered rule.
+
+    A mistyped rule ID does not disable or downgrade the rule it was meant
+    to name. When the configuration is used, the profile reports the
+    unknown ID as unsupported, which fails every SPDX 3.0.1 document, so
+    reporting it here lets an operator fix the typo before a run.
+
+    Args:
+        config: The loaded configuration to inspect.
+
+    Returns:
+        list[str]: One message per unrecognised rule ID, followed by one
+        line listing the recognised rule IDs, implemented and pending a
+        decision; empty when all keys are known. Legacy boolean-style
+        keys that predate the rule registry are not reported, since they
+        were never executed.
+    """
+    known = {rule.rule_id for rule in SPDX3_RULES}
+    pending = set(SPDX3_PENDING_DECISION_RULES)
+    configured = set(config.compliance_requirements.completeness_checks)
+    unknown = sorted(
+        key
+        for key in configured - known - pending
+        if key.startswith("spdx3_completeness.")
+    )
+    if not unknown:
+        return []
+    return [
+        *(
+            f"Unknown completeness rule '{key}'; check the rule ID for a typo. "
+            "Every SPDX 3.0.1 document validated with this configuration "
+            "fails, with the rule reported as unsupported."
+            for key in unknown
+        ),
+        f"Known SPDX 3.0.1 rules: {', '.join(sorted(known))}."
+        + (f" Pending a decision: {', '.join(sorted(pending))}." if pending else ""),
+    ]
 
 
 class ConfigLoader:
@@ -148,7 +189,11 @@ class ConfigLoader:
             ValueError: If format_type is not supported
         """
         output_path = Path(output_path)
-        config_data = config.model_dump(exclude_none=True)
+        # mode="json" renders enum values (for example completeness-check
+        # severities) as plain strings. A plain model_dump() emits enum
+        # objects, which yaml.dump writes as Python object tags that
+        # yaml.safe_load then refuses to read back.
+        config_data = config.model_dump(exclude_none=True, mode="json")
 
         with output_path.open("w", encoding="utf-8") as f:
             if format_type.lower() == "yaml":
@@ -179,7 +224,7 @@ class ConfigLoader:
             YAML configuration template as string
         """
         config = self.load_profile(profile_name)
-        config_data = config.model_dump(exclude_none=True)
+        config_data = config.model_dump(exclude_none=True, mode="json")
 
         if include_comments:
             # Add comments to explain configuration sections
@@ -228,6 +273,8 @@ class ConfigLoader:
 
             if not config.metadata.version:
                 errors.append("Configuration metadata.version is required")
+
+            errors.extend(_unknown_completeness_rule_errors(config))
 
             # Validate field validation rules
             for (

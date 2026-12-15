@@ -1,0 +1,148 @@
+{
+  "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+  "@graph": [
+    {
+      "type": "SpdxDocument",
+      "spdxId": "https://qualcomm.example/spdx/doc-subclasses",
+      "name": "subclasses-example",
+      "creationInfo": "_:creationInfo",
+      "dataLicense": "https://qualcomm.example/spdx/license/cc0",
+      "rootElement": ["https://qualcomm.example/spdx/pkg/app"]
+    },
+    {
+      "@id": "_:creationInfo",
+      "type": "CreationInfo",
+      "specVersion": "3.0.1",
+      "created": "2026-01-15T00:00:00Z",
+      "createdBy": ["https://qualcomm.example/spdx/agent/sbom-bot"]
+    },
+    {
+      "type": "SoftwareAgent",
+      "spdxId": "https://qualcomm.example/spdx/agent/sbom-bot",
+      "name": "ACME SBOM bot",
+      "creationInfo": "_:creationInfo"
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://qualcomm.example/spdx/agent/acme-corp",
+      "name": "ACME Corporation",
+      "creationInfo": "_:creationInfo"
+    },
+    {
+      "type": "Person",
+      "spdxId": "https://qualcomm.example/spdx/agent/data-steward",
+      "name": "Data Steward",
+      "creationInfo": "_:creationInfo"
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://qualcomm.example/spdx/pkg/app",
+      "name": "app",
+      "creationInfo": "_:creationInfo",
+      "software_packageVersion": "1.0.0",
+      "software_downloadLocation": "https://qualcomm.example/dist/app-1.0.0.tar.gz",
+      "software_homePage": "https://qualcomm.example/app",
+      "software_copyrightText": "Copyright (c) 2026 ACME Corporation",
+      "suppliedBy": "https://qualcomm.example/spdx/agent/acme-corp"
+    },
+    {
+      "type": "ai_AIPackage",
+      "spdxId": "https://qualcomm.example/spdx/pkg/model",
+      "name": "model",
+      "creationInfo": "_:creationInfo",
+      "software_packageVersion": "2.0.0",
+      "software_downloadLocation": "https://qualcomm.example/dist/model-2.0.0.tar.gz",
+      "software_homePage": "https://qualcomm.example/model",
+      "software_copyrightText": "Copyright (c) 2026 ACME Corporation",
+      "suppliedBy": "https://qualcomm.example/spdx/agent/acme-corp"
+    },
+    {
+      "type": "dataset_DatasetPackage",
+      "spdxId": "https://qualcomm.example/spdx/pkg/dataset",
+      "name": "dataset",
+      "creationInfo": "_:creationInfo",
+      "software_packageVersion": "3.0.0",
+      "software_downloadLocation": "https://qualcomm.example/dist/dataset-3.0.0.tar.gz",
+      "software_homePage": "https://qualcomm.example/dataset",
+      "software_copyrightText": "Copyright (c) 2026 ACME Corporation",
+      "suppliedBy": "https://qualcomm.example/spdx/agent/data-steward",
+      "dataset_datasetType": ["text"]
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://qualcomm.example/spdx/license/apache",
+      "creationInfo": "_:creationInfo",
+      "simplelicensing_licenseExpression": "Apache-2.0"
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://qualcomm.example/spdx/license/cc0",
+      "creationInfo": "_:creationInfo",
+      "simplelicensing_licenseExpression": "CC0-1.0"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/app-depends-on-model",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/app",
+      "relationshipType": "dependsOn",
+      "to": ["https://qualcomm.example/spdx/pkg/model"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/model-depends-on-dataset",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/model",
+      "relationshipType": "dependsOn",
+      "to": ["https://qualcomm.example/spdx/pkg/dataset"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/app-concluded",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/app",
+      "relationshipType": "hasConcludedLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/app-declared",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/app",
+      "relationshipType": "hasDeclaredLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/model-concluded",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/model",
+      "relationshipType": "hasConcludedLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/model-declared",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/model",
+      "relationshipType": "hasDeclaredLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/dataset-concluded",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/dataset",
+      "relationshipType": "hasConcludedLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://qualcomm.example/spdx/rel/dataset-declared",
+      "creationInfo": "_:creationInfo",
+      "from": "https://qualcomm.example/spdx/pkg/dataset",
+      "relationshipType": "hasDeclaredLicense",
+      "to": ["https://qualcomm.example/spdx/license/apache"]
+    }
+  ]
+}

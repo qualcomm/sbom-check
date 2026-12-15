@@ -6,12 +6,13 @@ SPDX-License-Identifier: BSD-3-Clause
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-green.svg)](LICENSE)
 
-A multi-format SBOM validator supporting SPDX 2.3, SPDX 3.0.1, and CycloneDX JSON documents. SPDX 2.3 documents receive configurable completeness requirements; SPDX 3.0.1 documents receive core schema and semantic validation; CycloneDX documents currently receive structural schema validation.
+A multi-format SBOM validator supporting SPDX 2.3, SPDX 3.0.1, and CycloneDX JSON documents. SPDX 2.3 documents receive configurable completeness requirements; SPDX 3.0.1 documents receive core schema and semantic validation plus the proposed Qualcomm completeness rules (pending owner approval); CycloneDX documents currently receive structural schema validation. See [SPDX 3.0.1 Documents](#spdx-301-documents).
 
 ## Features
 
 - **Multi-format validation**: Automatic detection and validation of SPDX 2.3, SPDX 3.0.1, and CycloneDX JSON 1.3–1.7 documents
 - **CLI Tools**: The `sbom-check`, `spdx-validate`, `sbom-spdx3-validate` and `cyclonedx-validate` commands are available
+- **Honest reporting**: A check that could not run is reported as unevaluated, never as a pass
 - **Configurable Requirements**: YAML-based configuration system with inheritance
 - **Multiple Profiles**: Built-in profiles for different use cases (basic, default, automotive, etc.)
 - **Rich Reporting**: Text and JSON output formats with detailed error messages
@@ -20,23 +21,32 @@ A multi-format SBOM validator supporting SPDX 2.3, SPDX 3.0.1, and CycloneDX JSO
 
 ## SPDX 3.0.1 validation scope
 
-SPDX 3.0.1 documents receive core SPDX validation only. This includes the
-SPDX 3.0.1 schema and semantic SHACL validation provided by the SPDX 3
-validator.
+SPDX 3.0.1 documents receive two independent checks:
+
+- **Core validation**: the SPDX 3.0.1 schema and semantic SHACL validation
+  provided by the SPDX 3 validator. Its outcome is `core_valid`.
+- **Profile validation**: the Qualcomm completeness rules for SPDX 3.0.1 (see
+  [SPDX 3.0.1 Documents](#spdx-301-documents)). Its outcome is
+  `profile_status`. The profile runs whether or not core validation passes,
+  so a document that fails core validation still gets its completeness
+  findings.
 
 When using the combined `sbom-check` result, `profile_status` describes the
 profile portion of validation:
 
 - `passed`: the applicable profile completed without profile errors.
 - `failed`: the applicable profile ran and reported profile errors.
-- `not_applicable`: no profile was run. This is the expected value for SPDX
-  3.0.1 documents.
+- `skipped`: the profile reported no errors, but a rule the profile enables
+  could not be evaluated (see `rule_coverage`). The document is not reported
+  valid.
+- `not_applicable`: no profile was run. This is the value for CycloneDX
+  documents and for inputs rejected before validation.
 
 `profile_status` is independent of the core SPDX result. For the combined
 `SbomCheckResult`, use `overall_valid`, `core_valid`, `summary`, and the
 validation messages to assess validation. `document_format` and `spec_version`
-identify which core validator was used. A `not_applicable` profile status is
-not itself a profile failure.
+identify which core validator was used. `spdx_valid` is the legacy SPDX 2.3
+core flag and stays `null` for SPDX 3.0.1 documents; use `core_valid`.
 
 ### Operational notes
 
@@ -166,6 +176,101 @@ Example JSON result:
   "spdx_valid": null,
   "profile_valid": null
 }
+```
+
+## SPDX 3.0.1 Documents
+
+SBOM-Check detects SPDX 3.0.1 JSON-LD documents by their `@context` and reports
+them with `document_format: "SPDX3"`:
+
+```bash
+uv run sbom-check supplier-bom.spdx.json
+```
+
+Core validation and the Qualcomm completeness profile both run, and are
+reported separately as `core_valid` and `profile_status` (see
+[SPDX 3.0.1 validation scope](#spdx-301-validation-scope)). Core validation
+needs the network resources listed under its operational notes; the
+completeness profile runs offline.
+
+**Qualcomm completeness rules are pending owner approval.** The requirement
+mapping from SPDX 2.3 to SPDX 3.0.1 is proposed in
+[`docs/spdx3-completeness-matrix.md`](docs/spdx3-completeness-matrix.md) and
+awaits sign-off from the Qualcomm SBOM owners. Currently, `--profile default`
+enables the 21 implemented rules (14 errors, 7 warnings). Whether they stay
+enabled by default before approval is an open decision for those owners;
+see the matrix's status section.
+
+Rows the matrix marks `NEEDS_DECISION` are not implemented. They are not
+skipped silently: each one appears in `rule_coverage` as `skipped` with a
+pending-decision reason. If a profile enables one anyway, it is reported
+`unsupported` and blocks, so an SPDX 3.0.1 document is never reported
+complete on the strength of a check that never ran:
+
+```json
+{
+  "document_format": "SPDX3",
+  "spec_version": "3.0.1",
+  "profile_status": "passed",
+  "rule_coverage": [
+    {
+      "rule_id": "spdx3_completeness.package_purl",
+      "outcome": "skipped",
+      "reason": "pending decision: the requirement mapping awaits a decision by the Qualcomm SBOM owners, so this document was not checked against it"
+    }
+  ]
+}
+```
+
+`rule_coverage` records every completeness rule that was considered, so a
+consumer can distinguish a rule that passed from one that never ran. Outcomes
+are `passed`, `failed`, `skipped` (disabled, not enabled by the profile, or
+pending a decision), `not_applicable` (does not apply to this specification
+version), and `unsupported` (no approved mapping, or evaluation failed). Only
+`unsupported` blocks a document from being reported complete.
+
+SPDX 2.3 profile rules are not applied to SPDX 3.0.1 documents. They read SPDX
+2.3 JSON field paths such as `packages[]` and `relationships[]`, which do not
+exist in the SPDX 3.0.1 object model.
+
+### Completeness check configuration
+
+Individual completeness rules are configured under
+`compliance_requirements.completeness_checks`, keyed by rule ID:
+
+```yaml
+compliance_requirements:
+  completeness_checks:
+    spdx3_completeness.package_supplier:
+      enabled: true
+      severity: ERROR
+      spdx_versions: ["3.0.1"]
+      description: Package must identify its supplier
+      remediation: Add a suppliedBy property referencing an Agent element.
+```
+
+| Field | Meaning |
+|---|---|
+| `enabled` | Whether the rule runs. A disabled rule is reported `skipped` and does not block. |
+| `severity` | `ERROR`, `WARNING`, or `INFO`. Set per rule; a rule reports a finding and configuration decides how loud it is. |
+| `spdx_versions` | Specification versions the rule applies to, as bare versions (`"2.3"`, `"3.0.1"`). |
+| `description` | Vendor-facing description of the requirement. |
+| `remediation` | Vendor-facing instruction for fixing a failure. A configured value replaces the rule's built-in text. The `default` profile sets none, so each finding carries the rule's own remediation for the specific problem found. |
+| `supported` | Set `false` for a rule with no approved mapping. Reported `unsupported`, and blocks completeness. |
+
+Completeness rules are opt-in per profile. A rule the active profile does not
+list at all is reported `skipped` and does not block, so a core-only profile
+such as `basic_spdx` enforces no completeness requirements. Use `--profile
+default` to get the SPDX 3.0.1 completeness rules and their configured
+severities.
+
+The legacy boolean form is still accepted, so existing configuration keeps
+working:
+
+```yaml
+compliance_requirements:
+  completeness_checks:
+    require_package_identifier: true
 ```
 
 ## Configuration Profiles
