@@ -54,6 +54,14 @@ _IDSTRING = r"[A-Za-z0-9.\-]+"
 _LICENSE_REF = re.compile(rf"LicenseRef-{_IDSTRING}")
 _DOCUMENT_REF = re.compile(rf"(DocumentRef-{_IDSTRING}):LicenseRef-{_IDSTRING}")
 
+# SPDX 2.3 license fields per element kind; each value, or each entry of the
+# list-valued licenseInfo* fields, is an SPDX license expression or NONE/NOASSERTION.
+_LICENSE_FIELDS = {
+    "packages": ("licenseConcluded", "licenseDeclared", "licenseInfoFromFiles"),
+    "files": ("licenseConcluded", "licenseInfoInFiles"),
+    "snippets": ("licenseConcluded", "licenseInfoInSnippets"),
+}
+
 # Fixed prefixes the parser uses for WITH-operator misuse (as opposed to an
 # "Unknown license key(s): ..." error, which is a plain unknown symbol).
 _MISUSE_PREFIXES = (
@@ -382,6 +390,9 @@ class SbomCheckEngine:
         # Validate package requirements
         self._validate_package_requirements(sbom_data, result)
 
+        # Validate package, file and snippet license expressions
+        self._validate_license_expressions(sbom_data, result)
+
         # Validate file requirements
         self._validate_file_requirements(sbom_data, result)
 
@@ -470,22 +481,30 @@ class SbomCheckEngine:
         if pkg_config.build_tools.require_build_tools:
             self._validate_build_tools_coverage(packages, result)
 
-        # License-expression validation is opt-in. Only compute the document-level
-        # context it needs (declared LicenseRef- ids, external document ids) when
-        # the flag is on, so a malformed hasExtractedLicensingInfos/externalDocumentRefs
-        # cannot crash profiles that don't use the feature.
-        declared_license_refs: frozenset[str] = frozenset()
-        external_document_ids: frozenset[str] = frozenset()
-        if pkg_config.validate_license_expressions:
-            declared_license_refs = self._collect_declared_license_refs(sbom_data)
-            external_document_ids = self._collect_external_document_ids(sbom_data)
-
         # Validate each package
         for i, package in enumerate(packages):
             self._validate_single_package(package, i, result)
-            if pkg_config.validate_license_expressions:
-                self._validate_package_licenses(
-                    package, i, declared_license_refs, external_document_ids, result
+
+    def _validate_license_expressions(
+        self, sbom_data: dict[str, Any], result: SbomCheckResult
+    ) -> None:
+        """Validate the license fields of packages, files and snippets.
+
+        Opt-in. The document-level context (declared LicenseRef- ids, external
+        document ids) is only computed when the flag is on, so a malformed
+        hasExtractedLicensingInfos/externalDocumentRefs cannot crash profiles
+        that don't use the feature. Non-list arrays and non-dict entries are
+        skipped; the SPDX schema validator reports those.
+        """
+        if not self.config.package_requirements.validate_license_expressions:
+            return
+        declared_license_refs = self._collect_declared_license_refs(sbom_data)
+        external_document_ids = self._collect_external_document_ids(sbom_data)
+
+        for kind in _LICENSE_FIELDS:
+            if isinstance(elements := sbom_data.get(kind), list):
+                self._validate_license_fields(
+                    kind, elements, declared_license_refs, external_document_ids, result
                 )
 
     @staticmethod
@@ -521,81 +540,101 @@ class SbomCheckEngine:
             if isinstance(ref, dict) and isinstance(ref.get("externalDocumentId"), str)
         )
 
-    def _validate_package_licenses(
+    def _validate_license_fields(
         self,
-        package: dict[str, Any],
-        index: int,
+        kind: str,
+        elements: list[Any],
         declared_license_refs: frozenset[str],
         external_document_ids: frozenset[str],
         result: SbomCheckResult,
     ) -> None:
-        """Validate that package license fields are valid SPDX expressions.
+        """Validate the license fields of each package, file or snippet in ``elements``.
 
-        Each of ``licenseConcluded`` and ``licenseDeclared`` must be a valid SPDX
+        Each value of the ``_LICENSE_FIELDS`` of ``kind`` must be a valid SPDX
         license expression, the sentinels ``NOASSERTION``/``NONE``, or reference a
         ``LicenseRef-`` id declared in ``hasExtractedLicensingInfos`` (or a
         ``DocumentRef-`` matching an ``externalDocumentRefs`` entry).
         """
-        package_id = self._get_package_identifier(package, index)
-
-        for field in ("licenseConcluded", "licenseDeclared"):
-            if (value := package.get(field)) is None:
+        for index, element in enumerate(elements):
+            if not isinstance(element, dict):
                 continue
-
-            field_path = f"packages[{index}].{field}"
-
-            # A non-string value gets a clear type error here rather than being
-            # stringified and reported as a bogus license symbol.
-            if not isinstance(value, str):
-                result.add_message(
-                    ValidationSeverity.ERROR,
-                    f"{package_id}: Field '{field}' must be a string license "
-                    f"expression, got {type(value).__name__}",
-                    rule_id="invalid_license_expression",
-                    field_path=field_path,
-                    found_value=value,
-                    remediation="Provide the license as a string SPDX expression",
-                )
-                continue
-
-            detail, deprecated, lowercase = self._license_findings(
-                value, declared_license_refs, external_document_ids
+            element_id = str(
+                element.get("SPDXID") or f"{kind[:-1].capitalize()} {index}"
             )
-            if detail is not None:
-                result.add_message(
-                    ValidationSeverity.ERROR,
-                    f"{package_id}: Field '{field}' is not a valid SPDX license "
-                    f"expression ({detail})",
-                    rule_id="invalid_license_expression",
-                    field_path=field_path,
-                    found_value=value,
-                    remediation=(
-                        "Use a valid SPDX license expression, 'NOASSERTION'/'NONE', "
-                        "or a 'LicenseRef-' declared in hasExtractedLicensingInfos"
-                    ),
-                )
-                continue
+            for field, value in self._license_values(element, _LICENSE_FIELDS[kind]):
+                field_path = f"{kind}[{index}].{field}"
 
-            if deprecated:
-                result.add_message(
-                    ValidationSeverity.WARNING,
-                    f"{package_id}: Field '{field}' uses deprecated SPDX license "
-                    f"id(s) ({', '.join(deprecated)})",
-                    rule_id="deprecated_license_id",
-                    field_path=field_path,
-                    found_value=value,
-                    remediation="Use the current, non-deprecated SPDX id",
+                # A non-string value gets a clear type error here rather than being
+                # stringified and reported as a bogus license symbol.
+                if not isinstance(value, str):
+                    result.add_message(
+                        ValidationSeverity.ERROR,
+                        f"{element_id}: Field '{field}' must be a string license "
+                        f"expression, got {type(value).__name__}",
+                        rule_id="invalid_license_expression",
+                        field_path=field_path,
+                        found_value=value,
+                        remediation="Provide the license as a string SPDX expression",
+                    )
+                    continue
+
+                detail, deprecated, lowercase = self._license_findings(
+                    value, declared_license_refs, external_document_ids
                 )
-            if lowercase:
-                result.add_message(
-                    ValidationSeverity.WARNING,
-                    f"{package_id}: Field '{field}' uses lowercase operator(s) "
-                    f"({', '.join(lowercase)}); SPDX operators should be uppercase",
-                    rule_id="lowercase_license_operator",
-                    field_path=field_path,
-                    found_value=value,
-                    remediation="Write AND/OR/WITH in uppercase",
-                )
+                if detail is not None:
+                    result.add_message(
+                        ValidationSeverity.ERROR,
+                        f"{element_id}: Field '{field}' is not a valid SPDX license "
+                        f"expression ({detail})",
+                        rule_id="invalid_license_expression",
+                        field_path=field_path,
+                        found_value=value,
+                        remediation=(
+                            "Use a valid SPDX license expression, 'NOASSERTION'/'NONE', "
+                            "or a 'LicenseRef-' declared in hasExtractedLicensingInfos"
+                        ),
+                    )
+                    continue
+
+                if deprecated:
+                    result.add_message(
+                        ValidationSeverity.WARNING,
+                        f"{element_id}: Field '{field}' uses deprecated SPDX license "
+                        f"id(s) ({', '.join(deprecated)})",
+                        rule_id="deprecated_license_id",
+                        field_path=field_path,
+                        found_value=value,
+                        remediation="Use the current, non-deprecated SPDX id",
+                    )
+                if lowercase:
+                    result.add_message(
+                        ValidationSeverity.WARNING,
+                        f"{element_id}: Field '{field}' uses lowercase operator(s) "
+                        f"({', '.join(lowercase)}); SPDX operators should be uppercase",
+                        rule_id="lowercase_license_operator",
+                        field_path=field_path,
+                        found_value=value,
+                        remediation="Write AND/OR/WITH in uppercase",
+                    )
+
+    @staticmethod
+    def _license_values(
+        element: dict[str, Any], fields: tuple[str, ...]
+    ) -> list[tuple[str, Any]]:
+        """Return ``(field, value)`` for each license value present in ``element``.
+
+        Each entry of a list-valued field is returned as ``field[j]``. Any other
+        value, including a non-list ``licenseInfo*`` value, is returned as is.
+        """
+        values: list[tuple[str, Any]] = []
+        for field in fields:
+            if (value := element.get(field)) is None:
+                continue
+            if field.startswith("licenseInfo") and isinstance(value, list):
+                values += [(f"{field}[{j}]", item) for j, item in enumerate(value)]
+            else:
+                values.append((field, value))
+        return values
 
     @staticmethod
     @lru_cache(maxsize=4096)
@@ -669,15 +708,20 @@ class SbomCheckEngine:
         ]
         if unknown:
             # A declared LicenseRef- is only unknown here when its id is malformed.
-            kind = (
-                "invalid LicenseRef- id(s)"
-                if all(
+            undeclared: list[str] = []
+            malformed: list[str] = []
+            for symbol in unknown:
+                is_malformed = (
                     symbol.startswith("LicenseRef-") and symbol in declared_license_refs
-                    for symbol in unknown
                 )
-                else "unknown or undeclared license id(s)"
+                (malformed if is_malformed else undeclared).append(symbol)
+            groups = (
+                ("unknown or undeclared license id(s)", undeclared),
+                ("invalid LicenseRef- id(s)", malformed),
             )
-            return f"{kind}: {', '.join(unknown)}"
+            return "; ".join(
+                f"{kind}: {', '.join(symbols)}" for kind, symbols in groups if symbols
+            )
 
         # Symbols the parser flagged as misused: a plain license on the right of
         # WITH, or an exception used without WITH. These are keyed off the parser's

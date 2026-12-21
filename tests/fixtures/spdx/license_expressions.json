@@ -48,6 +48,7 @@
     {"id": "license-ref-declared-underscore", "expression": "LicenseRef-foo_bar", "declared": ["LicenseRef-foo_bar"], "expected": "invalid LicenseRef- id(s)"},
     {"id": "license-ref-declared-empty", "expression": "LicenseRef-", "declared": ["LicenseRef-"], "expected": "invalid LicenseRef- id(s)"},
     {"id": "declared-non-license-ref", "expression": "Foo", "declared": ["Foo"], "expected": "unknown or undeclared license id(s)"},
+    {"id": "license-ref-declared-underscore-and-unknown", "expression": "LicenseRef-foo_bar AND Foo", "declared": ["LicenseRef-foo_bar"], "expected": "unknown or undeclared license id(s)", "detail_contains": ": Foo; invalid LicenseRef- id(s): LicenseRef-foo_bar"},
     {"id": "license-ref-other-declared", "expression": "LicenseRef-bar", "declared": ["LicenseRef-foo"], "expected": "unknown or undeclared license id(s)"},
     {"id": "license-ref-undeclared", "expression": "LicenseRef-foo", "expected": "unknown or undeclared license id(s)"},
     {"id": "native-license-ref-undeclared", "expression": "LicenseRef-scancode-public-domain", "expected": "unknown or undeclared license id(s)"},
