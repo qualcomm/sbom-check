@@ -182,12 +182,13 @@ Example JSON result:
 - Document namespace validation
 - External references requirements (PURL, CPE)
 - Files analyzed business logic validation
-- SPDX license-expression validation on package `licenseConcluded`/`licenseDeclared`
-  (`validate_license_expressions`)
+- SPDX license-expression validation on package `licenseConcluded`/`licenseDeclared`/
+  `licenseInfoFromFiles`, file `licenseConcluded`/`licenseInfoInFiles` and snippet
+  `licenseConcluded`/`licenseInfoInSnippets` (`validate_license_expressions`)
 
-> **Behavior change:** as of this release the default profile validates package
-> license expressions. Packages whose `licenseConcluded`/`licenseDeclared` contain
-> free text (e.g. `"BSD"`, `"Public Domain"`) instead of a valid SPDX license
+> **Behavior change:** as of this release the default profile validates package,
+> file and snippet license expressions. Values in these fields that contain free
+> text (e.g. `"BSD"`, `"Public Domain"`) instead of a valid SPDX license
 > expression now fail validation (ERROR, exit code `1`). A `LicenseRef-` is
 > accepted only when declared in `hasExtractedLicensingInfos` and its id uses
 > only letters, digits, `-` and `.`. License ids are
@@ -231,7 +232,7 @@ document_requirements:
       prohibit_fragment: true
 
 package_requirements:
-  # Validate that package licenseConcluded/licenseDeclared are valid SPDX
+  # Validate that package, file and snippet license fields are valid SPDX
   # license expressions (not free text). On by default in the default profile.
   validate_license_expressions: true
 

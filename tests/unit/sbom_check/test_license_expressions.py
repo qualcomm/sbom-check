@@ -55,7 +55,7 @@ def test_license_expression_error(case):
         assert contains in detail
 
 
-def test_validate_package_licenses_reports_invalid_fields():
+def test_validate_license_fields_reports_invalid_fields():
     """Invalid licenseConcluded/licenseDeclared values produce errors."""
     engine = SbomCheckEngine()
     result = _new_result()
@@ -65,32 +65,36 @@ def test_validate_package_licenses_reports_invalid_fields():
         "licenseConcluded": VALUES["valid"],
         "licenseDeclared": VALUES["free_text"],
     }
-    engine._validate_package_licenses(package, 0, frozenset(), frozenset(), result)
+    engine._validate_license_fields(
+        "packages", [package], frozenset(), frozenset(), result
+    )
 
     errors = _license_errors(result)
     assert len(errors) == 1
     assert "licenseDeclared" in errors[0].field_path
 
 
-def test_validate_package_licenses_skips_missing_fields():
+def test_validate_license_fields_skips_missing_fields():
     """Packages without license fields produce no license errors."""
     engine = SbomCheckEngine()
     result = _new_result()
 
-    engine._validate_package_licenses(
-        {"SPDXID": "SPDXRef-Package-0"}, 0, frozenset(), frozenset(), result
+    engine._validate_license_fields(
+        "packages", [{"SPDXID": "SPDXRef-Package-0"}], frozenset(), frozenset(), result
     )
 
     assert not result.messages
 
 
-def test_validate_package_licenses_reports_non_string_value():
+def test_validate_license_fields_reports_non_string_value():
     """A non-string license value is reported as a type error, not a bad symbol."""
     engine = SbomCheckEngine()
     result = _new_result()
 
     package = {"SPDXID": "SPDXRef-Package-0", "licenseConcluded": VALUES["non_string"]}
-    engine._validate_package_licenses(package, 0, frozenset(), frozenset(), result)
+    engine._validate_license_fields(
+        "packages", [package], frozenset(), frozenset(), result
+    )
 
     errors = _license_errors(result)
     assert len(errors) == 1
@@ -101,13 +105,15 @@ def test_validate_package_licenses_reports_non_string_value():
     "value_key",
     ["lowercase_operator", "lowercase_operator_before_paren", "lowercase_with"],
 )
-def test_validate_package_licenses_warns_on_lowercase_operator(value_key):
+def test_validate_license_fields_warns_on_lowercase_operator(value_key):
     """A valid expression with lowercase operators yields a WARNING, not an ERROR."""
     engine = SbomCheckEngine()
     result = _new_result()
 
     package = {"SPDXID": "SPDXRef-Package-0", "licenseConcluded": VALUES[value_key]}
-    engine._validate_package_licenses(package, 0, frozenset(), frozenset(), result)
+    engine._validate_license_fields(
+        "packages", [package], frozenset(), frozenset(), result
+    )
 
     assert not _license_errors(result)
     warnings = [
@@ -120,34 +126,36 @@ def test_validate_package_licenses_warns_on_lowercase_operator(value_key):
 @pytest.mark.parametrize(
     "value_key", ["or_later_id", "license_ref_with_and", "license_ref_with_with"]
 )
-def test_validate_package_licenses_no_operator_warning_inside_ids(value_key):
+def test_validate_license_fields_no_operator_warning_inside_ids(value_key):
     """Operator words inside license ids (e.g. "-or-later") are not warned about."""
     engine = SbomCheckEngine()
     result = _new_result()
 
     value = VALUES[value_key]
     package = {"SPDXID": "SPDXRef-Package-0", "licenseConcluded": value}
-    engine._validate_package_licenses(
-        package, 0, frozenset({value}), frozenset(), result
+    engine._validate_license_fields(
+        "packages", [package], frozenset({value}), frozenset(), result
     )
 
     assert not result.messages
 
 
-def test_validate_package_licenses_warns_on_deprecated_id():
+def test_validate_license_fields_warns_on_deprecated_id():
     """A deprecated SPDX id is valid but yields a WARNING."""
     engine = SbomCheckEngine()
     result = _new_result()
 
     package = {"SPDXID": "SPDXRef-Package-0", "licenseConcluded": VALUES["deprecated"]}
-    engine._validate_package_licenses(package, 0, frozenset(), frozenset(), result)
+    engine._validate_license_fields(
+        "packages", [package], frozenset(), frozenset(), result
+    )
 
     assert not _license_errors(result)
     assert [msg.rule_id for msg in result.messages] == ["deprecated_license_id"]
     assert result.messages[0].severity == ValidationSeverity.WARNING
 
 
-def test_validate_package_requirements_validates_licenses_in_default_profile():
+def test_validate_license_expressions_validates_licenses_in_default_profile():
     """The default profile flags invalid license expressions on packages."""
     engine = SbomCheckEngine()  # default profile
     result = _new_result()
@@ -163,7 +171,7 @@ def test_validate_package_requirements_validates_licenses_in_default_profile():
         ],
         "hasExtractedLicensingInfos": [{"licenseId": VALUES["declared_license_ref"]}],
     }
-    engine._validate_package_requirements(spdx_data, result)
+    engine._validate_license_expressions(spdx_data, result)
 
     license_errors = _license_errors(result)
     # Only the free-text licenseConcluded is invalid; the declared ref is fine.
@@ -171,7 +179,7 @@ def test_validate_package_requirements_validates_licenses_in_default_profile():
     assert "licenseConcluded" in license_errors[0].field_path
 
 
-def test_validate_package_requirements_accepts_external_document_ref():
+def test_validate_license_expressions_accepts_external_document_ref():
     """A DocumentRef- declared in externalDocumentRefs is accepted end-to-end."""
     engine = SbomCheckEngine()  # default profile
     result = _new_result()
@@ -187,7 +195,7 @@ def test_validate_package_requirements_accepts_external_document_ref():
         ],
         "externalDocumentRefs": [{"externalDocumentId": document_ref.split(":")[0]}],
     }
-    engine._validate_package_requirements(spdx_data, result)
+    engine._validate_license_expressions(spdx_data, result)
 
     assert not _license_errors(result)
 
@@ -195,7 +203,7 @@ def test_validate_package_requirements_accepts_external_document_ref():
 @pytest.mark.parametrize(
     "bad", [None, {"not": "a list"}, [{"licenseId": ["a"]}], ["string"]]
 )
-def test_validate_package_requirements_tolerates_malformed_extracted_infos(bad):
+def test_validate_license_expressions_tolerates_malformed_extracted_infos(bad):
     """Malformed hasExtractedLicensingInfos must not crash (default profile)."""
     engine = SbomCheckEngine()  # default profile, flag on
     result = _new_result()
@@ -207,12 +215,12 @@ def test_validate_package_requirements_tolerates_malformed_extracted_infos(bad):
         "hasExtractedLicensingInfos": bad,
     }
     # Must not raise.
-    engine._validate_package_requirements(spdx_data, result)
+    engine._validate_license_expressions(spdx_data, result)
 
     assert not _license_errors(result)
 
 
-def test_validate_package_requirements_basic_profile_skips_and_tolerates():
+def test_validate_license_expressions_basic_profile_skips_and_tolerates():
     """basic_spdx (flag off) emits no license messages and never crashes on bad input."""
     engine = SbomCheckEngine(profile_name="basic_spdx")
     result = _new_result()
@@ -221,11 +229,82 @@ def test_validate_package_requirements_basic_profile_skips_and_tolerates():
         "packages": [
             {"SPDXID": "SPDXRef-Package-0", "licenseDeclared": VALUES["free_text"]}
         ],
+        "files": [
+            {"SPDXID": "SPDXRef-File-0", "licenseConcluded": VALUES["free_text"]}
+        ],
         # Malformed values that would crash if the feature touched them.
         "hasExtractedLicensingInfos": None,
         "externalDocumentRefs": {"bad": "shape"},
     }
-    engine._validate_package_requirements(spdx_data, result)
+    engine._validate_license_expressions(spdx_data, result)
+
+    assert not _license_errors(result)
+
+
+def test_validate_dict_reports_package_file_and_snippet_license_fields():
+    """The public validate_dict API checks file and snippet fields and list entries."""
+    valid, bad = VALUES["valid"], VALUES["free_text"]
+    spdx_data = {
+        "spdxVersion": "SPDX-2.3",
+        "packages": [
+            {"SPDXID": "SPDXRef-Package-0", "licenseInfoFromFiles": [valid, bad]}
+        ],
+        "files": [
+            {
+                "SPDXID": "SPDXRef-File-0",
+                "licenseConcluded": bad,
+                "licenseInfoInFiles": [valid, VALUES["non_string"]],
+            }
+        ],
+        "snippets": [
+            {
+                "SPDXID": "SPDXRef-Snippet-0",
+                "licenseConcluded": bad,
+                "licenseInfoInSnippets": [bad],
+            }
+        ],
+    }
+
+    result = SbomCheckEngine().validate_dict(spdx_data)
+
+    # A list, not a set, so a value reported twice would fail.
+    assert [msg.field_path for msg in _license_errors(result)] == [
+        "packages[0].licenseInfoFromFiles[1]",
+        "files[0].licenseConcluded",
+        "files[0].licenseInfoInFiles[1]",
+        "snippets[0].licenseConcluded",
+        "snippets[0].licenseInfoInSnippets[0]",
+    ]
+
+
+def test_validate_license_expressions_checks_files_without_packages():
+    """File license fields are checked even when the document has no packages."""
+    engine = SbomCheckEngine()
+    result = _new_result()
+
+    spdx_data = {"files": [{"licenseConcluded": VALUES["free_text"]}]}
+    engine._validate_license_expressions(spdx_data, result)
+
+    errors = _license_errors(result)
+    assert len(errors) == 1
+    assert errors[0].message.startswith("File 0: ")
+
+
+@pytest.mark.parametrize(
+    "spdx_data",
+    [
+        {"files": {"not": "a list"}, "snippets": 5},
+        {"files": [None, "string"], "snippets": None},
+        {"files": [{"licenseInfoInFiles": None}]},
+    ],
+)
+def test_validate_license_expressions_tolerates_malformed_files_and_snippets(
+    spdx_data,
+):
+    """Malformed files/snippets arrays must not crash (default profile)."""
+    result = _new_result()
+
+    SbomCheckEngine()._validate_license_expressions(spdx_data, result)
 
     assert not _license_errors(result)
 
